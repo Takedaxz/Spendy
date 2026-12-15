@@ -1,0 +1,17 @@
+node_modules/
+.git/
+.expo/
+dist/
+ios/
+android/
+.env*
+credentials.json
+*.p8
+*.p12
+*.mobileprovision
+*.ipa
+*.sqlite*
+*.db*
+*.csv
+*.spendy-backup
+reports/
