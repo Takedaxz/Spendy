@@ -13,7 +13,7 @@
 ## Evidence from this workspace
 
 - Windows with Node 22.23.4 passed TypeScript, ESLint, Prettier, Expo dependency checks, and iOS JavaScript/Hermes export. Expo introspection emitted the iOS 27 deployment target and SQLCipher Podfile property. The Expo Swift source scanner selected both files and discovered `PhaseZeroModule`.
-- EAS CLI 28.3.1 starts on Windows. Its project configuration command requires authentication, and the workspace is signed out. No signed archive or iPhone result has been recorded. The Expo build, submission and TestFlight path is documented above.
+- EAS CLI 28.3.1 verified the link to `@takedaxzs-team/takedaxz`. The development build reached iOS credential resolution and stopped because the project has no suitable internal-distribution credentials. No signed archive or iPhone result has been recorded.
 - The lock uses a Babel 7.29.19 override because the registry offered Babel core 7.29.20 without a matching helpers release. React DOM is pinned to the Expo-matched React version for Router's dependency graph. Revisit the Babel override when its dependency range resolves from the registry.
 
 ## Signed builds from Windows
@@ -24,8 +24,6 @@ Use an Expo account with project access, an Apple Developer Program team with si
 2. Register the iPhone, then run the development build. Install it from the EAS link and use `npm start` over LAN for the interactive harness. Record the EAS build ID, Xcode/Swift versions, installed iOS version and device model.
 
    ```powershell
-   npm exec -- eas login
-   npm exec -- eas init
    npm exec -- eas device:create
    npm exec -- eas build --platform ios --profile development
    ```

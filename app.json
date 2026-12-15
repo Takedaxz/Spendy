@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "Spendy",
-    "slug": "spendy",
+    "slug": "takedaxz",
     "version": "0.1.0",
     "icon": "./assets/icon.png",
     "scheme": "spendy",
@@ -26,6 +26,12 @@
     "plugins": [
       "expo-router",
       ["expo-sqlite", { "useSQLCipher": true, "enableFTS": false }]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "85f8b37e-e6c0-4c42-8a89-48a003dd8c52"
+      }
+    },
+    "owner": "takedaxzs-team"
   }
 }
