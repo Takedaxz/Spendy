@@ -16,6 +16,17 @@
 - EAS CLI 28.3.1 verified the link to `@takedaxzs-team/takedaxz`. The development build reached iOS credential resolution and stopped because the project has no suitable internal-distribution credentials. No signed archive or iPhone result has been recorded.
 - The lock uses a Babel 7.29.19 override because the registry offered Babel core 7.29.20 without a matching helpers release. React DOM is pinned to the Expo-matched React version for Router's dependency graph. Revisit the Babel override when its dependency range resolves from the registry.
 
+### iPhone 17 simulator on December 16, 2026
+
+Xcode 27.2 built and ran commit `3ca6d70` on the iOS 27.2 simulator (build `24B8117`). The app exposed **Capture Synthetic Financial Notification** in Shortcuts. This run covers the simulator only. The signed-device acceptance matrix below is still pending.
+
+| Check              | Observed                                                                                                                                                                                                                                                                                     |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Manual capture     | The invalid body returned `INVALID_SYNTHETIC_FIXTURE`. The valid body returned receipt `E23144D8-0583-45A3-9683-248BEDB5D807`. The queue contained one file with that receipt ID. Its bytes were unchanged after restarting Spendy, and the synthetic plaintext marker was absent.           |
+| Queue inspection   | The app initialized and inspected an empty queue. Inspection after the valid capture returned `UNEXPECTED_FILE_POLICY`. A diagnostic run inside the simulator confirmed the queue directory was excluded from backup and the capture file's protection attribute was unreported.             |
+| SQLCipher storage  | The probe created the database file without SQLite's plaintext header. It then returned `UNEXPECTED_FILE_POLICY`. The database directory was excluded from backup and the file's protection attribute was unreported. Wrong-key rejection, readback, and page integrity were not reached.    |
+| Local notification | Permission was granted. The system returned an error when adding the notification request, including on retry. The app displayed `NATIVE_OR_STORAGE_ERROR`, and the system log did not expose the underlying error code. Notification delivery and the automation trigger were not verified. |
+
 ## Signed builds from Windows
 
 Use an Expo account with project access, an Apple Developer Program team with signing/App Store Connect permissions, a confirmed bundle ID and an iPhone on iOS 27. Set up App Store Connect encryption export responses for the actual binary. SQLCipher and the CryptoKit queue are included; the scaffold makes no exemption declaration. Keep credential artifacts outside the project and record only redacted run identifiers. [Apple export compliance](https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance/).
