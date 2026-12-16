@@ -15,6 +15,10 @@ npx expo export --platform ios
 
 `npm start` starts Metro for the signed development client. The [Phase 0 runbook](docs/phase-0.md) covers EAS profiles, pairing a development client over LAN, Shortcuts setup, encrypted storage checks and TestFlight.
 
+## Mac and external SSD
+
+See the [Mac setup and cleanup guide](docs/mac-development-cleanup.md) for the local simulator setup and the files to remove when retiring it.
+
 ## Design and delivery
 
 - [Architecture and threat model](ARCHITECTURE.md)

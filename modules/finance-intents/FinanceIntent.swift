@@ -125,6 +125,6 @@ struct CaptureFinancialNotification: AppIntent {
         } catch is CocoaError {
             throw PhaseZeroError.queueWrite
         }
-        return "queued \(record.id.uuidString)"
+        return .result(value: "queued \(record.id.uuidString)")
     }
 }

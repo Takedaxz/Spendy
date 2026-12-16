@@ -1,5 +1,5 @@
 import CryptoKit
-import ExpoModulesCore
+public import ExpoModulesCore
 import Foundation
 import Security
 import UserNotifications
