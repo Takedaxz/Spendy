@@ -8,6 +8,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Link } from 'expo-router';
 import { runSqlCipherProbe } from '../src/db/sqlcipher-probe';
 import { phaseZeroNative } from '../src/services/phase-zero/native';
 
@@ -77,6 +78,18 @@ export default function PhaseZeroScreen(): ReactElement {
         <Text style={[styles.body, { color: textColor }]}>
           Use synthetic data only.
         </Text>
+        <Link
+          href="/ledger"
+          style={[styles.body, styles.link, { color: textColor }]}
+        >
+          Open Spendy ledger
+        </Link>
+        <Link
+          href="/financial-core"
+          style={[styles.body, styles.link, { color: textColor }]}
+        >
+          Open Phase 1 sample ledger
+        </Link>
         <View style={styles.actions}>
           {actions.map((action) => (
             <View key={action.title} style={styles.action}>
@@ -105,6 +118,7 @@ const styles = StyleSheet.create({
   content: { padding: 24, gap: 16 },
   heading: { fontSize: 28, fontWeight: '600' },
   body: { fontSize: 16 },
+  link: { textDecorationLine: 'underline', paddingVertical: 12 },
   actions: { gap: 8 },
   action: { minHeight: 44, justifyContent: 'center' },
 });

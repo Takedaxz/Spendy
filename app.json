@@ -12,6 +12,7 @@
       "deploymentTarget": "27.0",
       "supportsTablet": false,
       "infoPlist": {
+        "NSFaceIDUsageDescription": "Unlock Spendy to view your private ledger.",
         "NSAppTransportSecurity": {
           "NSAllowsArbitraryLoads": false,
           "NSAllowsLocalNetworking": true

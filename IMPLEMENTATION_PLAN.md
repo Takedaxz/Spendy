@@ -1,6 +1,8 @@
 # Implementation plan
 
-Only Phase 0 is active. Each phase uses [PRD.md](PRD.md) acceptance criteria and opens after the preceding gate. Product defaults stay in force unless recorded through a decision.
+Phase 0 release checks are still open. Phase 1 includes a sample ledger and an encrypted manual ledger for test accounts, postings, edits, expense splits, category totals, and current-day reconciliation. Each phase uses [PRD.md](PRD.md) acceptance criteria. Product defaults stay in force unless recorded through a decision.
+
+Phase 2 includes Home, Accounts and Insights tabs, a Quick Add sheet, and separate activity, account and transaction screens using the encrypted manual ledger. Monthly insights use Bangkok reporting dates. Interactive access uses iPhone authentication, adjustable background auto-lock, and a privacy cover. The review inbox remains open.
 
 | Phase               | Work and requirement coverage                                                                                                     | Exit evidence                                                                                                                                                           |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

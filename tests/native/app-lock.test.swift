@@ -1,0 +1,45 @@
+import Foundation
+
+@main
+struct AppLockTests {
+    static func main() {
+        let base = ContinuousClock().now
+        var policy = AppLockPolicy(timeout: nil)
+        precondition(!policy.unlocked && policy.timeout == 60)
+        policy.enterBackground(at: base)
+        policy.becomeActive(at: base.advanced(by: .seconds(1)))
+        precondition(!policy.unlocked)
+
+        policy.unlock()
+        policy.enterBackground(at: base)
+        policy.becomeActive(at: base.advanced(by: .seconds(59)))
+        precondition(policy.unlocked)
+
+        policy.enterBackground(at: base)
+        policy.enterBackground(at: base.advanced(by: .seconds(30)))
+        policy.becomeActive(at: base.advanced(by: .seconds(60)))
+        precondition(!policy.unlocked)
+
+        precondition(policy.setTimeout(300))
+        precondition(!policy.setTimeout(120) && policy.timeout == 300)
+        policy.unlock()
+        policy.enterBackground(at: base)
+        policy.becomeActive(at: base.advanced(by: .seconds(299)))
+        precondition(policy.unlocked)
+        policy.enterBackground(at: base)
+        policy.becomeActive(at: base.advanced(by: .seconds(300)))
+        precondition(!policy.unlocked)
+
+        precondition(policy.setTimeout(0))
+        policy.unlock()
+        policy.enterBackground(at: base)
+        precondition(!policy.unlocked)
+
+        policy.unlock()
+        policy.lock()
+        policy.becomeActive(at: base)
+        precondition(!policy.unlocked)
+        precondition(AppLockPolicy(timeout: -1).timeout == AppLockPolicy.defaultTimeout)
+        print("App lock policy tests passed.")
+    }
+}

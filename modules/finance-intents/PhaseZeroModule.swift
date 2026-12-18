@@ -7,8 +7,36 @@ import UserNotifications
 public final class PhaseZeroModule: Module {
     public func definition() -> ModuleDefinition {
         Name("SpendyPhaseZero")
+        Events("appLockChanged")
 
-        AsyncFunction("prepareQueue") {
+        AsyncFunction("getAppLockState") { [weak self] () async -> [String: Int] in
+            await MainActor.run { [weak self] in
+                let privacy = InteractivePrivacy.shared
+                privacy.onChange = { [weak self] state in
+                    self?.sendEvent("appLockChanged", state.mapValues { $0 as Any? })
+                }
+                return privacy.state
+            }
+        }
+
+        AsyncFunction("authenticateApp") { () async -> String in
+            await InteractivePrivacy.shared.authenticate()
+        }
+
+        AsyncFunction("revealAppContent") { (revision: Int) async in
+            await InteractivePrivacy.shared.reveal(revision)
+        }
+
+        AsyncFunction("setAppLockTimeout") { (seconds: Int) async throws in
+            try await InteractivePrivacy.shared.setTimeout(seconds)
+        }
+
+        AsyncFunction("lockApp") { () async throws in
+            try await InteractivePrivacy.shared.lockNow()
+        }
+
+        AsyncFunction("prepareQueue") { () async throws in
+            try await InteractivePrivacy.shared.requireAccess()
             let directory = try SyntheticCapture.queueDirectory()
             _ = try provisionProbeKey(
                 SyntheticCapture.queueKey, in: directory,
@@ -16,7 +44,8 @@ public final class PhaseZeroModule: Module {
             )
         }
 
-        AsyncFunction("inspectQueue") { () -> String in
+        AsyncFunction("inspectQueue") { () async throws -> String in
+            try await InteractivePrivacy.shared.requireAccess()
             guard let key = try probeKey(SyntheticCapture.queueKey) else {
                 throw PhaseZeroError.missingKey
             }
@@ -64,6 +93,7 @@ public final class PhaseZeroModule: Module {
         }
 
         AsyncFunction("scheduleNotification") {
+            try await InteractivePrivacy.shared.requireAccess()
             let center = UNUserNotificationCenter.current()
             guard try await center.requestAuthorization(options: [.alert]) else {
                 throw PhaseZeroError.notificationsDenied
@@ -77,7 +107,8 @@ public final class PhaseZeroModule: Module {
             ))
         }
 
-        AsyncFunction("prepareDatabase") { () -> [String: String] in
+        AsyncFunction("prepareDatabase") { () async throws -> [String: String] in
+            try await InteractivePrivacy.shared.requireAccess()
             let directory = try probeDirectory("Database", protection: .complete)
             let key = try provisionProbeKey(
                 "sqlcipher-v1", in: directory, accessibility: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
@@ -85,7 +116,8 @@ public final class PhaseZeroModule: Module {
             return ["directory": directory.path, "key": key.map { String(format: "%02x", $0) }.joined()]
         }
 
-        AsyncFunction("inspectDatabaseFile") {
+        AsyncFunction("inspectDatabaseFile") { () async throws in
+            try await InteractivePrivacy.shared.requireAccess()
             let directory = try probeDirectory("Database", protection: .complete)
             let file = directory.appendingPathComponent("spendy-probe.sqlite")
             let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
@@ -99,5 +131,25 @@ public final class PhaseZeroModule: Module {
                 throw PhaseZeroError.invalidSeal
             }
         }
+
+        AsyncFunction("prepareSampleLedger") { () async throws -> [String: String] in
+            try await InteractivePrivacy.shared.requireAccess()
+            let directory = try probeDirectory("SampleLedgerV1", protection: .complete)
+            let key = try provisionProbeKey(
+                "sample-ledger-v1", in: directory, accessibility: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            )
+            return ["directory": directory.path, "key": key.map { String(format: "%02x", $0) }.joined()]
+        }
+
+        AsyncFunction("prepareManualLedger") { () async throws -> [String: String] in
+            try await InteractivePrivacy.shared.requireAccess()
+            let directory = try probeDirectory("ManualLedger", protection: .complete)
+            let key = try provisionProbeKey(
+                "manual-ledger-v1", in: directory, accessibility: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            )
+            return ["directory": directory.path, "key": key.map { String(format: "%02x", $0) }.joined()]
+        }
+
+        AsyncFunction("newLedgerCommandID") { UUID().uuidString }
     }
 }

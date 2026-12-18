@@ -21,7 +21,7 @@ flowchart LR
 - `src/domain/` contains pure financial rules. Future ledger, account, category, investment, and subscription modules import neither React Native nor database adapters.
 - `src/db/` owns connection policy, reviewed Drizzle/SQL migrations, repositories, and atomic command and receipt writes. Views and caches are rebuildable.
 - `src/services/` orchestrates ingestion, documents, backups, analytics, and outbound adapters. Future `src/ai/` owns typed tools, proposal/approval policy, data minimization, and receipts. Gemini and FX are the only planned runtime outbound integrations.
-- `modules/finance-intents/` is compiled into the app target. Swift owns the Phase 0 intent and key/file probes. React Native need not be active for capture.
+- `modules/finance-intents/` is compiled into the app target. Swift owns the Phase 0 intent, key/file probes, and interactive app authorization through iOS device authentication. The native cover hides content as the scene deactivates. React Native guards routes, and Swift checks interactive authorization before returning ledger keys. Background capture uses its own authorization and key.
 
 ## Financial correctness
 

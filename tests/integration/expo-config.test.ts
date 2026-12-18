@@ -23,6 +23,7 @@ test('Expo resolves the iOS deployment target, SQLCipher plugin and inline Swift
         ios: {
           podfileProperties: Record<string, string>;
           infoPlist: {
+            NSFaceIDUsageDescription: string;
             NSAppTransportSecurity: { NSAllowsArbitraryLoads: boolean };
           };
         };
@@ -46,6 +47,7 @@ test('Expo resolves the iOS deployment target, SQLCipher plugin and inline Swift
     ),
   );
   const ios = config._internal.modResults.ios;
+  assert.ok(ios.infoPlist.NSFaceIDUsageDescription.includes('Unlock Spendy'));
   assert.equal(ios.podfileProperties['ios.deploymentTarget'], '27.0');
   assert.equal(ios.podfileProperties['expo.sqlite.useSQLCipher'], 'true');
   assert.equal(

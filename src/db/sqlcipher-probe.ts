@@ -1,36 +1,13 @@
-import { openDatabaseAsync, type SQLiteDatabase } from 'expo-sqlite';
 import { syntheticCapture } from '../../fixtures/synthetic-capture';
 import { phaseZeroNative } from '../services/phase-zero/native';
+import { openKeyedDatabase } from './keyed-database';
 
 const databaseName = 'spendy-probe.sqlite';
-
-async function openKeyedDatabase(
-  directory: string,
-  key: string,
-): Promise<SQLiteDatabase> {
-  if (!/^[0-9a-f]{64}$/.test(key)) throw new Error('INVALID_PROBE_KEY');
-  const database = await openDatabaseAsync(
-    databaseName,
-    { useNewConnection: true },
-    directory,
-  );
-  try {
-    const cipher = await database.getFirstAsync<{ cipher_version: string }>(
-      'PRAGMA cipher_version',
-    );
-    if (!cipher?.cipher_version) throw new Error('SQLCIPHER_UNAVAILABLE');
-    await database.execAsync(`PRAGMA key = "x'${key}'";`);
-    return database;
-  } catch (error: unknown) {
-    await database.closeAsync();
-    throw error;
-  }
-}
 
 export async function runSqlCipherProbe(): Promise<string> {
   const native = phaseZeroNative();
   const { directory, key } = await native.prepareDatabase();
-  const writer = await openKeyedDatabase(directory, key);
+  const writer = await openKeyedDatabase(databaseName, directory, key);
   try {
     await writer.withTransactionAsync(async () => {
       await writer.execAsync(`
@@ -52,7 +29,7 @@ export async function runSqlCipherProbe(): Promise<string> {
 
   await native.inspectDatabaseFile();
   const wrongKey = (key[0] === '0' ? '1' : '0') + key.slice(1);
-  const wrong = await openKeyedDatabase(directory, wrongKey);
+  const wrong = await openKeyedDatabase(databaseName, directory, wrongKey);
   try {
     await wrong.getFirstAsync('SELECT marker FROM probe WHERE id = 1');
     throw new Error('SQLCIPHER_WRONG_KEY_READ');
@@ -67,7 +44,7 @@ export async function runSqlCipherProbe(): Promise<string> {
     await wrong.closeAsync();
   }
 
-  const reader = await openKeyedDatabase(directory, key);
+  const reader = await openKeyedDatabase(databaseName, directory, key);
   try {
     const row = await reader.getFirstAsync<{
       marker: string;
