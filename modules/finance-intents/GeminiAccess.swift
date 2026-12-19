@@ -1,0 +1,192 @@
+import Foundation
+import Security
+import UIKit
+
+enum GeminiError: LocalizedError {
+    case missingKey, invalidKey, keychain, model, busy, request, response, network
+    case status(Int)
+
+    var errorDescription: String? {
+        switch self {
+        case .missingKey: "Add your Gemini API key first."
+        case .invalidKey: "Enter a valid Gemini API key."
+        case .keychain: "Could not access the Gemini key in iPhone Keychain."
+        case .model: "Choose a compatible Gemini model."
+        case .busy: "A Gemini request is already running."
+        case .request: "The Gemini request exceeds the supported size."
+        case .response: "Gemini returned an invalid or oversized response."
+        case .network: "Could not reach Gemini. Check your connection and retry."
+        case .status(401), .status(403): "Gemini rejected the API key or its permissions."
+        case .status(404): "That Gemini model is unavailable. Refresh the model list."
+        case .status(429): "Gemini rate or quota limit reached. Try again later."
+        case .status(500...599): "Gemini is temporarily unavailable. Try again later."
+        case .status: "Gemini rejected the request. Check the model and try again."
+        }
+    }
+}
+
+private final class GeminiSessionDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
+@MainActor
+final class GeminiAccess: NSObject {
+    static let shared = GeminiAccess()
+
+    private static let modelPreference = "spendy.gemini.model"
+    private let keychainQuery: [String: String] = [
+        kSecClass as String: kSecClassGenericPassword as String,
+        kSecAttrService as String: "spendy.gemini",
+        kSecAttrAccount as String: "owner-api-key"
+    ]
+    private var pending: Task<String, Error>?
+    private let session: URLSession
+
+    private override init() {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForResource = 30
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        session = URLSession(configuration: config, delegate: GeminiSessionDelegate(), delegateQueue: nil)
+        super.init()
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(sceneDeactivating(_:)),
+            name: UIScene.willDeactivateNotification, object: nil
+        )
+    }
+
+    private func key() throws -> String? {
+        var query: [String: Any] = keychainQuery
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let bytes = result as? Data,
+              let storedKey = String(data: bytes, encoding: .utf8) else { throw GeminiError.keychain }
+        return storedKey
+    }
+
+    func configuration() throws -> [String: String] {
+        try InteractivePrivacy.shared.requireAccess()
+        return [
+            "configured": try key() == nil ? "no" : "yes",
+            "model": UserDefaults.standard.string(forKey: Self.modelPreference) ?? ""
+        ]
+    }
+
+    func saveKey(_ value: String) throws {
+        try InteractivePrivacy.shared.requireAccess()
+        let candidate = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (15...256).contains(candidate.utf8.count),
+              candidate.utf8.allSatisfy({ (33...126).contains($0) }) else { throw GeminiError.invalidKey }
+        if try key() == candidate { return }
+        var attributes: [String: Any] = keychainQuery
+        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        attributes[kSecValueData as String] = Data(candidate.utf8)
+        let result = SecItemAdd(attributes as CFDictionary, nil)
+        if result == errSecDuplicateItem {
+            let change = [kSecValueData as String: Data(candidate.utf8)] as CFDictionary
+            guard SecItemUpdate(keychainQuery as CFDictionary, change) == errSecSuccess else { throw GeminiError.keychain }
+        } else if result != errSecSuccess {
+            throw GeminiError.keychain
+        }
+        UserDefaults.standard.removeObject(forKey: Self.modelPreference)
+    }
+
+    func removeKey() throws {
+        try InteractivePrivacy.shared.requireAccess()
+        let result = SecItemDelete(keychainQuery as CFDictionary)
+        guard result == errSecSuccess || result == errSecItemNotFound else { throw GeminiError.keychain }
+        UserDefaults.standard.removeObject(forKey: Self.modelPreference)
+    }
+
+    func setModel(_ model: String) throws {
+        try InteractivePrivacy.shared.requireAccess()
+        try validateModel(model)
+        guard try key() != nil else { throw GeminiError.missingKey }
+        UserDefaults.standard.set(model, forKey: Self.modelPreference)
+    }
+
+    func listModels(_ token: String) async throws -> String {
+        guard token.utf8.count <= 8192 else { throw GeminiError.request }
+        var query = [URLQueryItem(name: "pageSize", value: "100")]
+        if !token.isEmpty { query.append(URLQueryItem(name: "pageToken", value: token)) }
+        return try await request(path: "/v1beta/models", query: query)
+    }
+
+    func generate(model: String, body: String) async throws -> String {
+        try validateModel(model)
+        guard model == UserDefaults.standard.string(forKey: Self.modelPreference) else { throw GeminiError.model }
+        guard body.utf8.count <= 16_384 else { throw GeminiError.request }
+        return try await request(path: "/v1beta/models/\(model):generateContent", body: Data(body.utf8))
+    }
+
+    func cancel() {
+        pending?.cancel()
+    }
+
+    @objc private func sceneDeactivating(_ notification: Notification) {
+        cancel()
+    }
+
+    private func validateModel(_ model: String) throws {
+        guard model.range(of: #"^gemini-[a-z0-9][a-z0-9.-]{0,119}$"#, options: .regularExpression) != nil
+        else { throw GeminiError.model }
+    }
+
+    private func request(path: String, query: [URLQueryItem]? = nil, body: Data? = nil) async throws -> String {
+        try InteractivePrivacy.shared.requireAccess()
+        guard pending == nil else { throw GeminiError.busy }
+        guard let apiKey = try key() else { throw GeminiError.missingKey }
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "generativelanguage.googleapis.com"
+        components.path = path
+        components.queryItems = query
+        guard let url = components.url else { throw GeminiError.request }
+        var request = URLRequest(url: url)
+        request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let body {
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
+        }
+        let task = Task { [session] in try await Self.load(request, session: session) }
+        pending = task
+        defer { pending = nil }
+        return try await task.value
+    }
+
+    private nonisolated static func load(_ request: URLRequest, session: URLSession) async throws -> String {
+        do {
+            let (bytes, response) = try await session.bytes(for: request)
+            guard let http = response as? HTTPURLResponse else { throw GeminiError.response }
+            guard (200...299).contains(http.statusCode) else { throw GeminiError.status(http.statusCode) }
+            var data = Data()
+            for try await byte in bytes {
+                guard data.count < 512 * 1024 else { throw GeminiError.response }
+                data.append(byte)
+            }
+            try Task.checkCancellation()
+            guard let text = String(data: data, encoding: .utf8) else { throw GeminiError.response }
+            return text
+        } catch let error as GeminiError {
+            throw error
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        } catch {
+            throw GeminiError.network
+        }
+    }
+}

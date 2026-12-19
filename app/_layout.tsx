@@ -51,6 +51,25 @@ function ProtectedLayout(): ReactElement {
             options={{ title: 'Transaction' }}
           />
           <Stack.Screen name="settings" options={{ title: 'Settings' }} />
+          <Stack.Screen
+            name="recovery"
+            options={{ title: 'Backup and export' }}
+          />
+          <Stack.Screen name="review" options={{ title: 'Review inbox' }} />
+          <Stack.Screen
+            name="workbook-import"
+            options={{ title: 'Workbook import' }}
+          />
+          <Stack.Screen name="planning" options={{ title: 'Planning' }} />
+          <Stack.Screen
+            name="planning-editor"
+            options={{
+              presentation: 'formSheet',
+              sheetAllowedDetents: [1],
+              sheetGrabberVisible: false,
+              gestureEnabled: false,
+            }}
+          />
           <Stack.Screen name="checks" options={{ title: 'Developer checks' }} />
           <Stack.Screen
             name="financial-core"

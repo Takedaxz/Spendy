@@ -387,8 +387,18 @@ export default function ManualLedgerScreen({
     .map((account) => ({ id: account.id, label: categoryName(account) }));
   const defaultCategory =
     mode === 'expense' ? 'expense:general' : 'income:general';
+  const merchantText = merchant.toLowerCase();
+  const suggestedCategory = snapshot?.merchantRules.find(
+    (rule) =>
+      rule.transaction_kind === mode &&
+      rule.keyword.trim() &&
+      merchantText.includes(rule.keyword.trim().toLowerCase()) &&
+      categories.some(({ id }) => id === rule.category_id),
+  )?.category_id;
   const category =
-    categories.find(({ id }) => id === categoryId)?.id ?? defaultCategory;
+    categories.find(({ id }) => id === categoryId)?.id ??
+    suggestedCategory ??
+    defaultCategory;
   const expenses = entries
     .filter(({ id, kind }) => kind === 'expense' && !reversed.has(id))
     .map(({ id, merchant: payee, note: label, amount_minor, local_date }) => ({

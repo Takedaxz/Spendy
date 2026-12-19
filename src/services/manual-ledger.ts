@@ -9,7 +9,7 @@ import {
 } from '../db/manual-ledger';
 import { phaseZeroNative } from './phase-zero/native';
 
-async function withLedger<T>(
+export async function withLedger<T>(
   operation: (database: SQLiteDatabase) => Promise<T>,
 ): Promise<T> {
   const { directory, key } = await phaseZeroNative().prepareManualLedger();

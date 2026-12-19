@@ -14,12 +14,29 @@ type PhaseZeroModule = {
   revealAppContent(revision: number): Promise<void>;
   setAppLockTimeout(seconds: number): Promise<void>;
   lockApp(): Promise<void>;
+  backupRandomness(): Promise<string>;
+  pickLedgerBackup(): Promise<string | null>;
+  preparedWorkbookImport(): Promise<{
+    file: string;
+    passphrase: string;
+  } | null>;
+  removePreparedWorkbookImport(): Promise<void>;
+  saveLedgerExport(content: string, csv: boolean): Promise<boolean>;
+  geminiConfiguration(): Promise<{ configured: 'yes' | 'no'; model: string }>;
+  saveGeminiKey(key: string): Promise<void>;
+  removeGeminiKey(): Promise<void>;
+  chooseGeminiModel(model: string): Promise<void>;
+  geminiModels(token: string): Promise<string>;
+  askGemini(model: string, body: string): Promise<string>;
+  cancelGeminiRequest(): Promise<void>;
   addListener(
     event: 'appLockChanged',
     listener: (state: AppLockState) => void,
   ): { remove(): void };
   prepareQueue(): Promise<void>;
   inspectQueue(): Promise<string>;
+  captureInbox(): Promise<string>;
+  setCaptureDismissed(id: string, dismissed: boolean): Promise<string>;
   scheduleNotification(): Promise<void>;
   prepareDatabase(): Promise<{ directory: string; key: string }>;
   inspectDatabaseFile(): Promise<void>;

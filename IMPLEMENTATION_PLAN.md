@@ -2,7 +2,13 @@
 
 Phase 0 release checks are still open. Phase 1 includes a sample ledger and an encrypted manual ledger for test accounts, postings, edits, expense splits, category totals, and current-day reconciliation. Each phase uses [PRD.md](PRD.md) acceptance criteria. Product defaults stay in force unless recorded through a decision.
 
-Phase 2 includes Home, Accounts and Insights tabs, a Quick Add sheet, and separate activity, account and transaction screens using the encrypted manual ledger. Monthly insights use Bangkok reporting dates. Interactive access uses iPhone authentication, adjustable background auto-lock, and a privacy cover. The review inbox remains open.
+Phase 2 includes Home, Accounts and Insights tabs, a Quick Add sheet, and separate activity, account and transaction screens using the encrypted manual ledger. Monthly insights use Bangkok reporting dates. Interactive access uses iPhone authentication, adjustable background auto-lock, and a privacy cover. The review inbox shows authenticated synthetic captures and supports reversible dismissal. Posting from real bank notifications remains open.
+
+Phase 3 includes encrypted manual-ledger backup, a checked restore preview, and CSV export. Restore validates a copy in memory, then replaces the ledger in one database transaction after confirmation. Verify a Files round trip on iPhone before using real data. Recovery for pending captures and app settings remains open.
+
+Phase 4 starts with a read-only Gemini tab. Model selection uses the owner's Keychain-stored API key. Each send shares the typed question and the visible aggregate figures for two Bangkok reporting months. The app draws the chart locally. Live Gemini verification and transaction commands remain open.
+
+The current app scope prioritizes the workbook's subscription and investment workflows. Receipt and PDF import are paused. Subscriptions track recurring charges and compare them with recorded expenses. Investments track trades, average costs, realized and unrealized results, and manual prices and exchange rates. Both are included in ledger backups.
 
 | Phase               | Work and requirement coverage                                                                                                     | Exit evidence                                                                                                                                                           |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

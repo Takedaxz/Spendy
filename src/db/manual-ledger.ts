@@ -11,6 +11,8 @@ import { bangkokDate } from '../domain/reporting-date.ts';
 import {
   ledgerMigrationV2,
   ledgerMigrationV3,
+  ledgerMigrationV4,
+  ledgerMigrationV5,
   ledgerSchemaV1,
 } from './ledger-schema.ts';
 
@@ -114,6 +116,11 @@ type JournalEntry = Entry & Journal;
 export type LedgerSnapshot = Readonly<{
   accounts: readonly Account[];
   entries: readonly JournalEntry[];
+  merchantRules: readonly {
+    keyword: string;
+    category_id: string;
+    transaction_kind: string;
+  }[];
   summary: ReturnType<typeof summarizeLedger>;
   observations: readonly BalanceObservation[];
 }>;
@@ -127,7 +134,7 @@ type BalanceObservation = Readonly<{
   adjustment_journal_id: string | null;
 }>;
 
-async function transaction<T>(
+export async function ledgerTransaction<T>(
   db: LedgerConnection,
   operation: () => Promise<T>,
 ): Promise<T> {
@@ -154,18 +161,21 @@ export async function initializeLedger(db: LedgerConnection): Promise<void> {
   const readVersion = async (): Promise<number | undefined> =>
     (await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version'))
       ?.user_version;
-  if ((await readVersion()) === 3) return;
+  if ((await readVersion()) === 5) return;
   // SQLite requires foreign keys off on this connection while rebuilding referenced tables.
   await db.execAsync('PRAGMA foreign_keys = OFF');
   try {
-    await transaction(db, async () => {
+    await ledgerTransaction(db, async () => {
       const version = await readVersion();
-      if (version === 3) return;
+      if (version === 5) return;
       if (version === 0) await db.execAsync(ledgerSchemaV1);
-      else if (version !== 1 && version !== 2)
+      else if (version !== 1 && version !== 2 && version !== 3 && version !== 4)
         throw new Error('Unsupported ledger database version.');
-      if (version !== 2) await db.execAsync(ledgerMigrationV2);
-      await db.execAsync(ledgerMigrationV3);
+      if (version === 0 || version === 1) await db.execAsync(ledgerMigrationV2);
+      if (version === 0 || version === 1 || version === 2)
+        await db.execAsync(ledgerMigrationV3);
+      if (version !== 4) await db.execAsync(ledgerMigrationV4);
+      await db.execAsync(ledgerMigrationV5);
       if (await db.getFirstAsync('PRAGMA foreign_key_check')) {
         throw new Error('Ledger migration produced invalid references.');
       }
@@ -175,7 +185,9 @@ export async function initializeLedger(db: LedgerConnection): Promise<void> {
   }
 }
 
-async function loadLedger(db: LedgerConnection): Promise<LedgerSnapshot> {
+export async function loadLedger(
+  db: LedgerConnection,
+): Promise<LedgerSnapshot> {
   const accounts = await db.getAllAsync<Account>(
     "SELECT id, name, kind, subtype, opening_date, archived_at, parent_id FROM accounts WHERE kind != 'equity' ORDER BY name, id",
   );
@@ -207,16 +219,22 @@ async function loadLedger(db: LedgerConnection): Promise<LedgerSnapshot> {
   const observations = await db.getAllAsync<BalanceObservation>(
     'SELECT id, account_id, reporting_date, ledger_minor, observed_minor, adjustment_journal_id FROM balance_observations ORDER BY observed_at DESC, rowid DESC LIMIT 10',
   );
+  const merchantRules = await db.getAllAsync<
+    LedgerSnapshot['merchantRules'][number]
+  >(
+    'SELECT keyword, category_id, transaction_kind FROM workbook_merchant_rules ORDER BY priority, length(keyword) DESC, id',
+  );
   return {
     accounts,
     entries,
     observations,
+    merchantRules,
     summary: summarizeLedger(accounts, entries),
   };
 }
 
 export function readLedger(db: LedgerConnection): Promise<LedgerSnapshot> {
-  return transaction(db, () => loadLedger(db));
+  return ledgerTransaction(db, () => loadLedger(db));
 }
 
 function validateDate(date: string): void {
@@ -717,7 +735,7 @@ export function writeLedger(
 ): Promise<LedgerSnapshot> {
   if (!id || id.startsWith('system:'))
     throw new Error('Invalid ledger command ID.');
-  return transaction(db, async () => {
+  return ledgerTransaction(db, async () => {
     const request = JSON.stringify(command);
     const receipt = await db.getFirstAsync<{ request_json: string }>(
       'SELECT request_json FROM command_receipts WHERE id = ?',

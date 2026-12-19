@@ -1,4 +1,3 @@
-import CryptoKit
 public import ExpoModulesCore
 import Foundation
 import Security
@@ -35,6 +34,65 @@ public final class PhaseZeroModule: Module {
             try await InteractivePrivacy.shared.lockNow()
         }
 
+        AsyncFunction("backupRandomness") { () async throws -> String in
+            try await InteractivePrivacy.shared.requireAccess()
+            return try backupRandomness()
+        }
+
+        AsyncFunction("pickLedgerBackup") { () async throws -> String? in
+            guard let file = try await BackupFiles.shared.pickBackup() else { return nil }
+            try await InteractivePrivacy.shared.requireAccess()
+            return try readBackupFile(file)
+        }
+
+        AsyncFunction("preparedWorkbookImport") { () async throws -> [String: String]? in
+            try await InteractivePrivacy.shared.requireAccess()
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("spendy-workbook-import.spendybackup")
+            guard let passphrase = ProcessInfo.processInfo.environment["SPENDY_WORKBOOK_TRANSFER_KEY"],
+                  FileManager.default.fileExists(atPath: file.path) else { return nil }
+            return ["file": try readBackupFile(file), "passphrase": passphrase]
+        }
+
+        AsyncFunction("removePreparedWorkbookImport") { () async throws in
+            try await InteractivePrivacy.shared.requireAccess()
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("spendy-workbook-import.spendybackup")
+            if FileManager.default.fileExists(atPath: file.path) {
+                try FileManager.default.removeItem(at: file)
+            }
+        }
+
+        AsyncFunction("saveLedgerExport") { (content: String, csv: Bool) async throws -> Bool in
+            try await BackupFiles.shared.save(content, csv: csv)
+        }
+
+        AsyncFunction("geminiConfiguration") { () async throws -> [String: String] in
+            try await GeminiAccess.shared.configuration()
+        }
+
+        AsyncFunction("saveGeminiKey") { (key: String) async throws in
+            try await GeminiAccess.shared.saveKey(key)
+        }
+
+        AsyncFunction("removeGeminiKey") { () async throws in
+            try await GeminiAccess.shared.removeKey()
+        }
+
+        AsyncFunction("chooseGeminiModel") { (model: String) async throws in
+            try await GeminiAccess.shared.setModel(model)
+        }
+
+        AsyncFunction("geminiModels") { (token: String) async throws -> String in
+            try await GeminiAccess.shared.listModels(token)
+        }
+
+        AsyncFunction("askGemini") { (model: String, body: String) async throws -> String in
+            try await GeminiAccess.shared.generate(model: model, body: body)
+        }
+
+        AsyncFunction("cancelGeminiRequest") { () async in
+            await GeminiAccess.shared.cancel()
+        }
+
         AsyncFunction("prepareQueue") { () async throws in
             try await InteractivePrivacy.shared.requireAccess()
             let directory = try SyntheticCapture.queueDirectory()
@@ -55,41 +113,21 @@ public final class PhaseZeroModule: Module {
             }
             let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
                 .filter { $0.pathExtension == "capture" }
-            let symmetricKey = SymmetricKey(data: key)
-            let records: [SyntheticCapture] = try files.map { file in
-                let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
-                guard attributes[.protectionKey] as? FileProtectionType == .completeUntilFirstUserAuthentication else {
-                    throw PhaseZeroError.filePolicy
-                }
-                let bytes = try Data(contentsOf: file)
-                guard bytes.range(of: Data(SyntheticCapture.body.utf8)) == nil else {
-                    throw PhaseZeroError.invalidSeal
-                }
-                let box = try AES.GCM.SealedBox(combined: bytes)
-                let plaintext = try AES.GCM.open(box, using: symmetricKey)
-                var tampered = bytes
-                let tagByte = tampered.index(before: tampered.endIndex)
-                tampered[tagByte] ^= 1
-                let tamperedBox = try AES.GCM.SealedBox(combined: tampered)
-                do {
-                    _ = try AES.GCM.open(tamperedBox, using: symmetricKey)
-                    throw PhaseZeroError.invalidSeal
-                } catch CryptoKitError.authenticationFailure {
-                    // Reject a changed tag without touching the persisted sample.
-                }
-                let record = try JSONDecoder().decode(SyntheticCapture.self, from: plaintext)
-                guard record.body == SyntheticCapture.body,
-                      file.deletingPathExtension().lastPathComponent == record.id.uuidString else {
-                    throw PhaseZeroError.invalidFixture
-                }
-                return record
-            }
+            let records = try files.map { try readCapture($0, key: key, verifyTamper: true) }
             guard let latest = records.max(by: { $0.capturedAt < $1.capturedAt }) else {
                 return "Queue ready. No captures yet."
             }
             let mode = latest.background ? "background" : "foreground"
             let timestamp = latest.suppliedReceiptTime == nil ? "none" : "supplied"
             return "\(records.count) authenticated. Tamper check passed. Latest \(latest.id.uuidString), \(mode), receipt time \(timestamp)."
+        }
+
+        AsyncFunction("captureInbox") { () async throws -> String in
+            try await CaptureInbox.list()
+        }
+
+        AsyncFunction("setCaptureDismissed") { (id: String, dismissed: Bool) async throws -> String in
+            try await CaptureInbox.setDismissed(id, dismissed: dismissed)
         }
 
         AsyncFunction("scheduleNotification") {

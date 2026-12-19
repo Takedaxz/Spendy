@@ -18,6 +18,7 @@ import {
   Panel,
   Row,
   Screen,
+  SettingsAction,
   styles,
   usePalette,
 } from '../../src/ui/spendy';
@@ -37,7 +38,7 @@ export default function HomeScreen(): ReactElement {
     <Screen tab>
       <View style={[styles.actions, { justifyContent: 'space-between' }]}>
         <Heading page>Spendy</Heading>
-        <Action label="Settings" href="/settings" />
+        <SettingsAction />
       </View>
       <LedgerStatus state={state} />
       {snapshot && totals && (
@@ -87,6 +88,34 @@ export default function HomeScreen(): ReactElement {
                 minor={totals.spendingMinor}
                 hidden={hidden}
                 separated
+              />
+            </Panel>
+          </View>
+          <View style={styles.section}>
+            <Heading>Planning</Heading>
+            <Panel style={{ gap: 0 }}>
+              <Row
+                title="Subscriptions"
+                subtitle="Renewals and monthly cost"
+                href={{
+                  pathname: '/planning',
+                  params: { section: 'subscriptions' },
+                }}
+              />
+              <Row
+                title="Investments"
+                subtitle="Holdings and trades"
+                separated
+                href={{
+                  pathname: '/planning',
+                  params: { section: 'investments' },
+                }}
+              />
+              <Row
+                title="Review inbox"
+                subtitle="Notification captures"
+                separated
+                href="/review"
               />
             </Panel>
           </View>

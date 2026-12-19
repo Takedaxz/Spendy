@@ -105,3 +105,67 @@ export const ledgerMigrationV3 = `
   ALTER TABLE journal_entries ADD COLUMN merchant TEXT NOT NULL DEFAULT '';
   PRAGMA user_version = 3;
 `;
+
+export const ledgerMigrationV4 = `
+  CREATE TABLE subscriptions (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    keyword TEXT NOT NULL,
+    account_id TEXT REFERENCES accounts(id),
+    category_id TEXT REFERENCES accounts(id),
+    cycle TEXT NOT NULL CHECK (cycle IN ('weekly','biweekly','monthly','quarterly','yearly')),
+    currency TEXT NOT NULL CHECK (currency IN ('THB','USD')),
+    amount TEXT NOT NULL,
+    fx TEXT NOT NULL,
+    first_due TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('active','paused','cancelled'))
+  ) STRICT;
+
+  CREATE TABLE investment_trades (
+    sequence INTEGER PRIMARY KEY,
+    id TEXT NOT NULL UNIQUE,
+    date TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    portfolio TEXT NOT NULL,
+    side TEXT NOT NULL CHECK (side IN ('buy','sell')),
+    currency TEXT NOT NULL CHECK (currency IN ('THB','USD')),
+    quantity TEXT NOT NULL,
+    price TEXT NOT NULL,
+    fee TEXT NOT NULL,
+    fx TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX investment_trade_order ON investment_trades(date, sequence);
+  CREATE TABLE investment_quotes (
+    symbol TEXT NOT NULL,
+    currency TEXT NOT NULL CHECK (currency IN ('THB','USD')),
+    date TEXT NOT NULL,
+    price TEXT NOT NULL,
+    fx TEXT NOT NULL,
+    PRIMARY KEY (symbol,currency)
+  ) STRICT;
+  PRAGMA user_version = 4;
+`;
+
+export const ledgerMigrationV5 = `
+  CREATE TABLE workbook_holdings (
+    id TEXT PRIMARY KEY,
+    symbol TEXT NOT NULL,
+    name TEXT NOT NULL,
+    currency TEXT NOT NULL CHECK (currency IN ('THB','USD')),
+    as_of TEXT NOT NULL,
+    native_cost_minor INTEGER NOT NULL,
+    native_value_minor INTEGER NOT NULL,
+    thb_value_minor INTEGER NOT NULL,
+    thb_unrealized_minor INTEGER NOT NULL,
+    thb_realized_minor INTEGER NOT NULL
+  ) STRICT;
+
+  CREATE TABLE workbook_merchant_rules (
+    id TEXT PRIMARY KEY,
+    keyword TEXT NOT NULL,
+    category_id TEXT NOT NULL REFERENCES accounts(id),
+    transaction_kind TEXT NOT NULL,
+    priority INTEGER NOT NULL
+  ) STRICT;
+  PRAGMA user_version = 5;
+`;

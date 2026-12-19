@@ -1,4 +1,4 @@
-import { Link, type Href } from 'expo-router';
+import { useRouter, type Href } from 'expo-router';
 import type { ReactElement, ReactNode } from 'react';
 import {
   ActivityIndicator,
@@ -120,12 +120,13 @@ export function Action({
   disabled?: boolean;
 }): ReactElement {
   const color = usePalette();
-  const control = (
+  const router = useRouter();
+  return (
     <Pressable
       accessibilityRole={href ? 'link' : 'button'}
       accessibilityState={{ disabled }}
       disabled={disabled}
-      onPress={onPress}
+      onPress={href ? () => router.navigate(href) : onPress}
       style={({ pressed }) => ({
         backgroundColor: primary ? color.accent : color.panel,
         opacity: pressed || disabled ? 0.65 : 1,
@@ -150,13 +151,6 @@ export function Action({
       </Text>
     </Pressable>
   );
-  return href && !disabled ? (
-    <Link href={href} asChild>
-      {control}
-    </Link>
-  ) : (
-    control
-  );
 }
 
 export function Panel({
@@ -171,6 +165,43 @@ export function Panel({
     <View style={[styles.panel, { backgroundColor: panel }, style]}>
       {children}
     </View>
+  );
+}
+
+export function SettingsAction({
+  gemini = false,
+}: {
+  gemini?: boolean;
+}): ReactElement {
+  const color = usePalette();
+  const router = useRouter();
+  const destination: Href = gemini
+    ? { pathname: '/settings', params: { section: 'gemini' } }
+    : '/settings';
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={gemini ? 'Gemini settings' : 'Settings'}
+      onPress={() => router.navigate(destination)}
+      style={({ pressed }) => ({
+        minWidth: 44,
+        minHeight: 44,
+        borderRadius: 14,
+        borderCurve: 'continuous',
+        padding: 8,
+        justifyContent: 'center',
+        alignItems: 'center',
+        backgroundColor: color.panel,
+        opacity: pressed ? 0.65 : 1,
+      })}
+    >
+      <Text
+        accessible={false}
+        style={{ color: color.accent, fontSize: 23, fontWeight: '600' }}
+      >
+        {'\u2699\uFE0E'}
+      </Text>
+    </Pressable>
   );
 }
 
@@ -220,9 +251,10 @@ export function Row({
   separated?: boolean;
 }): ReactElement {
   const color = usePalette();
+  const router = useRouter();
   const body = (
     <>
-      <View style={{ flex: 1, gap: 3 }}>
+      <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
         <Text style={{ color: color.ink, fontSize: 17, fontWeight: '600' }}>
           {title}
         </Text>
@@ -252,14 +284,13 @@ export function Row({
     },
   ];
   return href ? (
-    <Link href={href} asChild>
-      <Pressable
-        accessibilityRole="link"
-        style={({ pressed }) => [...style, { opacity: pressed ? 0.58 : 1 }]}
-      >
-        {body}
-      </Pressable>
-    </Link>
+    <Pressable
+      accessibilityRole="link"
+      onPress={() => router.navigate(href)}
+      style={({ pressed }) => [...style, { opacity: pressed ? 0.58 : 1 }]}
+    >
+      {body}
+    </Pressable>
   ) : (
     <View style={style}>{body}</View>
   );
@@ -314,7 +345,6 @@ export const styles = StyleSheet.create({
     minHeight: 55,
     paddingVertical: 9,
     flexDirection: 'row',
-    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 10,
   },
