@@ -13,7 +13,7 @@ public final class PhaseZeroModule: Module {
 
     public func definition() -> ModuleDefinition {
         Name("SpendyPhaseZero")
-        Events("appLockChanged")
+        Events("appLockChanged", "geminiChunk")
 
         Function("getAppearancePreference") { () -> String? in
             let value = UserDefaults.standard.string(forKey: Self.appearancePreference)
@@ -103,6 +103,12 @@ public final class PhaseZeroModule: Module {
 
         AsyncFunction("askGemini") { (model: String, body: String) async throws -> String in
             try await GeminiAccess.shared.generate(model: model, body: body)
+        }
+
+        AsyncFunction("askGeminiStream") { [weak self] (model: String, body: String) async throws -> String in
+            try await GeminiAccess.shared.generateStream(model: model, body: body) { [weak self] raw in
+                self?.sendEvent("geminiChunk", ["raw": raw])
+            }
         }
 
         AsyncFunction("cancelGeminiRequest") { () async in

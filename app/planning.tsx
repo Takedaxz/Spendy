@@ -1,7 +1,16 @@
-import { useLocalSearchParams, type Href } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { useIsFocused } from 'expo-router/react-navigation';
+import { SymbolView } from 'expo-symbols';
 import { useEffect, useState, type ReactElement } from 'react';
-import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  useColorScheme,
+} from 'react-native';
 import { bangkokDate } from '../src/domain/reporting-date';
 import {
   averageNativeCost,
@@ -19,19 +28,11 @@ import {
   loadTracking,
   type TrackingSnapshot,
 } from '../src/services/tracking';
-import {
-  Action,
-  Heading,
-  Notice,
-  Panel,
-  Row,
-  Screen,
-  styles,
-  usePalette,
-} from '../src/ui/spendy';
+import { Action, Notice, Panel, Screen, usePalette } from '../src/ui/spendy';
 import { useAppLock } from '../src/ui/app-lock';
 
 const tabs = [
+  { id: 'all', label: 'All' },
   { id: 'subscriptions', label: 'Subscriptions' },
   { id: 'investments', label: 'Investments' },
 ] as const;
@@ -43,10 +44,18 @@ function money(currency: Currency, cents: bigint): string {
     .toString()
     .replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   const fraction = (magnitude % 100n).toString().padStart(2, '0');
-  return `${cents < 0n ? '−' : ''}${currency === 'THB' ? '฿' : 'USD '}${whole}.${fraction}`;
+  return `${cents < 0n ? '-' : ''}${currency === 'THB' ? '฿' : 'USD '}${whole}.${fraction}`;
 }
 
 function dateLabel(date: string): string {
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  }).format(new Date(date + 'T00:00:00Z'));
+}
+
+function fullDateLabel(date: string): string {
   return new Intl.DateTimeFormat('en-GB', {
     day: 'numeric',
     month: 'short',
@@ -62,77 +71,15 @@ function edit(
   return { pathname: '/planning-editor', params: { ...params, kind } };
 }
 
-function Summary({
-  label,
-  amount,
-  detail,
-}: {
-  label: string;
-  amount: string;
-  detail: string;
-}): ReactElement {
-  const color = usePalette();
-  return (
-    <Panel
-      style={{
-        backgroundColor: color.hero,
-        borderRadius: 24,
-        padding: 22,
-        gap: 8,
-      }}
-    >
-      <Text style={{ color: color.heroMuted, fontSize: 15, fontWeight: '600' }}>
-        {label}
-      </Text>
-      <Text
-        selectable
-        style={{
-          color: color.heroText,
-          fontSize: 36,
-          fontWeight: '700',
-          fontVariant: ['tabular-nums'],
-          letterSpacing: -1,
-        }}
-      >
-        {amount}
-      </Text>
-      <Text style={{ color: color.heroMuted, fontSize: 14, lineHeight: 20 }}>
-        {detail}
-      </Text>
-    </Panel>
-  );
-}
-
-function Status({
-  label,
-  attention = false,
-  warning = false,
-}: {
-  label: string;
-  attention?: boolean;
-  warning?: boolean;
-}): ReactElement {
-  const color = usePalette();
-  return (
-    <Text
-      style={{
-        color: warning ? color.warning : attention ? color.spend : color.muted,
-        fontSize: 14,
-        fontWeight: '600',
-        flexShrink: 1,
-      }}
-    >
-      {label}
-    </Text>
-  );
-}
-
-function SubscriptionOverview({
+function SubscriptionsSection({
   snapshot,
+  dark,
 }: {
   snapshot: TrackingSnapshot;
+  dark: boolean;
 }): ReactElement {
   const color = usePalette();
+  const router = useRouter();
   const today = bangkokDate(new Date());
   const expenses = reviewedExpenses(snapshot.ledger);
   const records = snapshot.subscriptions.map((item) => ({
@@ -147,152 +94,175 @@ function SubscriptionOverview({
     (sum, { result }) => sum + BigInt(result.monthlyMinor),
     0n,
   );
-  const overdue = active.filter(
-    ({ result }) => result.days !== null && result.days < 0,
-  ).length;
-  const dueSoon = active.filter(
-    ({ result }) =>
-      result.days !== null && result.days >= 0 && result.days <= 7,
-  ).length;
-  const undated = active.filter(({ result }) => result.days === null);
-  const groups = [
-    {
-      title: 'Overdue',
-      entries: active.filter(
-        ({ result }) => result.days !== null && result.days < 0,
-      ),
-    },
-    {
-      title: 'Upcoming',
-      entries: active.filter(
-        ({ result }) => result.days !== null && result.days >= 0,
-      ),
-    },
-    { title: 'Date needed', entries: undated },
-    { title: 'Paused and cancelled', entries: inactive },
-  ];
+  const ordered = [...active, ...inactive];
 
   return (
-    <>
-      <Summary
-        label="Estimated monthly cost"
-        amount={money('THB', monthly)}
-        detail={
-          active.length
-            ? [
-                `${active.length} active`,
-                overdue ? `${overdue} overdue` : '',
-                dueSoon ? `${dueSoon} due within 7 days` : '',
-                undated.length ? `${undated.length} need a date` : '',
-              ]
-                .filter(Boolean)
-                .join(' · ')
-            : 'No active subscriptions'
-        }
-      />
-      <View style={styles.actions}>
-        <Action label="Add subscription" href={edit('subscription')} primary />
+    <View style={plan.section}>
+      <View style={plan.sectionHeader}>
+        <Text
+          accessibilityRole="header"
+          style={[plan.sectionTitle, { color: color.ink }]}
+        >
+          Subscriptions
+        </Text>
+        <Text style={[plan.money, { color: color.muted }]}>
+          {money('THB', monthly)}/mo
+        </Text>
       </View>
-      {!records.length && (
-        <Panel>
-          <Notice>
-            Add a recurring charge to see its next renewal and monthly estimate.
-          </Notice>
-        </Panel>
-      )}
-      {groups
-        .filter(({ entries }) => entries.length > 0)
-        .map(({ title, entries }) => (
-          <View key={title} style={styles.section}>
-            <Heading>{title}</Heading>
-            {entries.map(({ item, result }) => {
-              const current = item.status === 'active';
-              const label = !current
-                ? item.status === 'paused'
-                  ? 'Paused'
-                  : 'Cancelled'
-                : result.days === null
-                  ? 'Set a renewal date'
-                  : result.days < 0
-                    ? 'Overdue'
-                    : result.days === 0
-                      ? 'Due today'
-                      : result.days <= 7
-                        ? `Due in ${result.days}d`
-                        : 'Upcoming';
-              return (
-                <Panel key={item.id} style={{ gap: 6 }}>
-                  <Row
-                    title={item.name}
-                    subtitle={
-                      cycles[item.cycle].label +
-                      ' · ' +
-                      item.currency +
-                      ' ' +
-                      item.amount
+
+      <Panel style={plan.list}>
+        {!ordered.length ? (
+          <View style={plan.empty}>
+            <Notice>
+              Add a recurring charge to track its next renewal and monthly
+              estimate.
+            </Notice>
+          </View>
+        ) : (
+          ordered.map(({ item, result }, index) => {
+            const current = item.status === 'active';
+            const isOverdue =
+              current && result.days !== null && result.days < 0;
+            const isDueSoon =
+              current &&
+              result.days !== null &&
+              result.days >= 0 &&
+              result.days <= 7;
+            const statusText = !current
+              ? item.status === 'paused'
+                ? 'Paused'
+                : 'Cancelled'
+              : result.days === null
+                ? 'Set renewal date'
+                : result.days < 0
+                  ? `Overdue · ${dateLabel(result.next)}`
+                  : result.days === 0
+                    ? 'Renews today'
+                    : `Renews ${dateLabel(result.next)}`;
+            const subtitle = [
+              statusText,
+              item.cycle !== 'monthly' ? cycles[item.cycle].label : '',
+            ]
+              .filter(Boolean)
+              .join(' · ');
+            const badgeBg = !current
+              ? dark
+                ? '#2C2C2E'
+                : '#E8E9ED'
+              : isOverdue
+                ? dark
+                  ? '#3B1E22'
+                  : '#FDECEE'
+                : isDueSoon
+                  ? dark
+                    ? '#3A2E1A'
+                    : '#FEF3E2'
+                  : dark
+                    ? '#2C2C2E'
+                    : '#F2F2F7';
+            const badgeTint = !current
+              ? color.muted
+              : isOverdue
+                ? color.spend
+                : isDueSoon
+                  ? color.warning
+                  : color.ink;
+
+            return (
+              <Pressable
+                key={item.id}
+                accessibilityRole="link"
+                onPress={() =>
+                  router.navigate(edit('subscription', { id: item.id }))
+                }
+                style={({ pressed }) => [
+                  plan.item,
+                  index > 0 && {
+                    borderTopWidth: StyleSheet.hairlineWidth,
+                    borderTopColor: color.line,
+                  },
+                  { opacity: pressed ? 0.6 : 1 },
+                ]}
+              >
+                <View
+                  accessibilityElementsHidden
+                  importantForAccessibility="no-hide-descendants"
+                  style={[plan.iconBadge, { backgroundColor: badgeBg }]}
+                >
+                  <SymbolView
+                    name={
+                      !current
+                        ? 'pause.circle'
+                        : isOverdue
+                          ? 'exclamationmark.circle'
+                          : 'arrow.triangle.2.circlepath'
                     }
-                    href={edit('subscription', { id: item.id })}
+                    size={16}
+                    weight="medium"
+                    tintColor={badgeTint}
                   />
-                  <View
+                </View>
+                <View style={plan.itemText}>
+                  <Text
                     style={[
-                      styles.actions,
-                      { justifyContent: 'space-between' },
+                      plan.itemTitle,
+                      { color: current ? color.ink : color.muted },
                     ]}
                   >
-                    <Status
-                      label={label}
-                      attention={
-                        current && result.days !== null && result.days < 0
-                      }
-                      warning={current && result.days === null}
-                    />
-                    {current && result.next && (
-                      <Text
-                        style={{
-                          color: color.muted,
-                          fontSize: 14,
-                          flexShrink: 1,
-                        }}
-                      >
-                        {dateLabel(result.next)}
-                      </Text>
-                    )}
-                  </View>
+                    {item.name}
+                  </Text>
+                  <Text
+                    style={[
+                      plan.caption,
+                      {
+                        color: isOverdue
+                          ? color.spend
+                          : isDueSoon
+                            ? color.warning
+                            : color.muted,
+                      },
+                    ]}
+                  >
+                    {subtitle}
+                  </Text>
+                </View>
+                <View style={plan.rightCol}>
+                  <Text
+                    style={[
+                      plan.money,
+                      { color: current ? color.ink : color.muted },
+                    ]}
+                  >
+                    {item.currency === 'THB'
+                      ? `฿${item.amount}`
+                      : `${item.currency} ${item.amount}`}
+                  </Text>
                   {(item.currency !== 'THB' || item.cycle !== 'monthly') && (
-                    <Notice>
-                      Estimated {money('THB', BigInt(result.monthlyMinor))} per
-                      month
-                    </Notice>
+                    <Text style={[plan.smallCaption, { color: color.muted }]}>
+                      {money('THB', BigInt(result.monthlyMinor))}/mo
+                    </Text>
                   )}
-                  {result.last && (
-                    <Row
-                      title="Last matched payment"
-                      subtitle={dateLabel(result.last.local_date)}
-                      minor={result.last.amount_minor}
-                      separated
-                      href={{
-                        pathname: '/transaction/[id]',
-                        params: { id: result.last.id },
-                      }}
-                    />
-                  )}
-                </Panel>
-              );
-            })}
-          </View>
-        ))}
-    </>
+                </View>
+              </Pressable>
+            );
+          })
+        )}
+      </Panel>
+    </View>
   );
 }
 
-function InvestmentOverview({
+function InvestmentsSection({
   snapshot,
+  dark,
 }: {
   snapshot: TrackingSnapshot;
+  dark: boolean;
 }): ReactElement {
   const [showAll, setShowAll] = useState(false);
   const [source, setSource] = useState<'workbook' | 'trades'>();
   const color = usePalette();
+  const router = useRouter();
   const quotes = new Map(
     snapshot.quotes.map((quote) => [
       `${quote.symbol}:${quote.currency}`,
@@ -314,198 +284,340 @@ function InvestmentOverview({
       unrealized:
         total.unrealized +
         (value === undefined ? 0n : BigInt(value) - holding.thbCost),
-      missing:
-        total.missing + (value === undefined && holding.quantity > 0n ? 1 : 0),
       priced:
         total.priced + (value !== undefined && holding.quantity > 0n ? 1 : 0),
     }),
-    { value: 0n, realized: 0n, unrealized: 0n, missing: 0, priced: 0 },
+    { value: 0n, realized: 0n, unrealized: 0n, priced: 0 },
   );
   const recent = [...snapshot.trades].reverse();
   const workbook = latestWorkbookValuation(snapshot.workbookHoldings);
   const showWorkbook = Boolean(
     workbook && (source ?? 'workbook') === 'workbook',
   );
+  const headerTotal =
+    showWorkbook && workbook
+      ? money('THB', workbook.value)
+      : totals.priced
+        ? money('THB', totals.value)
+        : '—';
 
   return (
-    <>
-      {workbook && (
-        <View style={styles.actions}>
-          <Action
-            label="Workbook positions"
-            primary={showWorkbook}
-            onPress={() => setSource('workbook')}
-          />
-          <Action
-            label="Spendy trades"
-            primary={!showWorkbook}
-            onPress={() => setSource('trades')}
-          />
-        </View>
-      )}
-      {showWorkbook && workbook ? (
-        <Summary
-          label="Workbook market value"
-          amount={money('THB', workbook.value)}
-          detail={`Positions dated ${dateLabel(workbook.date)}`}
-        />
-      ) : (
-        <Summary
-          label={workbook ? 'Tracked market value' : 'Market value'}
-          amount={totals.priced ? money('THB', totals.value) : '—'}
-          detail={
-            totals.missing
-              ? `${totals.missing} holdings need a market price`
-              : totals.priced
-                ? 'Based on your manual prices and rates'
-                : 'Record a trade and set a market price to see your portfolio value'
-          }
-        />
-      )}
-      <View style={styles.actions}>
-        <Action label="Record trade" href={edit('trade')} primary />
+    <View style={plan.section}>
+      <View style={plan.sectionHeader}>
+        <Text
+          accessibilityRole="header"
+          style={[plan.sectionTitle, { color: color.ink }]}
+        >
+          Investments
+        </Text>
+        <Text
+          style={[
+            plan.money,
+            {
+              color:
+                showWorkbook || totals.priced ? color.positive : color.muted,
+            },
+          ]}
+        >
+          {headerTotal}
+        </Text>
       </View>
-      {showWorkbook && (
-        <View style={styles.section}>
-          <Heading>Workbook positions</Heading>
-          <Notice>Values as recorded in your workbook.</Notice>
-          {snapshot.workbookHoldings.map((position) => (
-            <Panel key={position.id} style={{ gap: 6 }}>
-              <Row
-                title={position.symbol}
-                subtitle={`${position.name} · ${dateLabel(position.as_of)}`}
-                minor={position.thb_value_minor}
-              />
-              <Notice>
-                Cost ·{' '}
-                {money(position.currency, BigInt(position.native_cost_minor))}
-              </Notice>
-              <Notice>
-                Unrealized ·{' '}
-                {money('THB', BigInt(position.thb_unrealized_minor))}
-                {' · Realized · '}
-                {money('THB', BigInt(position.thb_realized_minor))}
-              </Notice>
-            </Panel>
-          ))}
-        </View>
-      )}
-      {!showWorkbook && positions.length > 0 && (
-        <Panel style={{ gap: 4 }}>
-          <Notice>
-            Realized gain or loss · {money('THB', totals.realized)}
-          </Notice>
-          {totals.priced > 0 && (
-            <Notice>
-              Unrealized on priced holdings · {money('THB', totals.unrealized)}
-            </Notice>
-          )}
-        </Panel>
-      )}
-      {!showWorkbook && positions.length > 0 && (
-        <View style={styles.section}>
-          <Heading>Tracked holdings</Heading>
-          {positions.map(({ holding, quote, value }) => {
-            const nativeValue = quote
-              ? nativeHoldingValue(holding, quote)
-              : undefined;
+
+      {workbook && (
+        <View style={plan.sourceRow}>
+          {(['workbook', 'trades'] as const).map((option) => {
+            const active = showWorkbook
+              ? option === 'workbook'
+              : option === 'trades';
             return (
-              <Panel
-                key={JSON.stringify([
-                  holding.portfolio,
-                  holding.symbol,
-                  holding.currency,
-                ])}
-                style={{ gap: 8 }}
+              <Pressable
+                key={option}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                onPress={() => setSource(option)}
+                style={({ pressed }) => [
+                  plan.chip,
+                  {
+                    backgroundColor: active ? color.ink : color.panel,
+                    opacity: pressed ? 0.65 : 1,
+                  },
+                ]}
               >
-                <Row
-                  title={holding.symbol}
-                  subtitle={`${holding.portfolio} · ${quantityLabel(holding.quantity)} units`}
-                  {...(value === undefined ? {} : { minor: value })}
-                />
-                <Notice>
-                  Avg cost · {holding.currency} {averageNativeCost(holding)}
-                </Notice>
-                <Notice>
-                  Cost basis · {money('THB', holding.thbCost)} ·{' '}
-                  {money(holding.currency, holding.nativeCost)}
-                </Notice>
-                <Notice>
-                  Realized · {money('THB', holding.realized)} ·{' '}
-                  {money(holding.currency, holding.nativeRealized)}
-                </Notice>
-                {quote && value !== undefined && nativeValue !== undefined ? (
-                  <>
-                    <Notice>
-                      Unrealized ·{' '}
-                      {money('THB', BigInt(value) - holding.thbCost)} ·{' '}
-                      {money(
-                        holding.currency,
-                        BigInt(nativeValue) - holding.nativeCost,
-                      )}
-                    </Notice>
-                    <Text style={{ color: color.muted, fontSize: 13 }}>
-                      Price {holding.currency} {quote.price} ·{' '}
-                      {dateLabel(quote.date)}
-                    </Text>
-                  </>
-                ) : (
-                  <Status label="Price needed" warning />
-                )}
-                <View style={styles.actions}>
-                  <Action
-                    label={quote ? 'Update price' : 'Set price'}
-                    href={edit('quote', {
-                      symbol: holding.symbol,
-                      currency: holding.currency,
-                    })}
-                  />
-                </View>
-              </Panel>
+                <Text
+                  style={[
+                    plan.chipLabel,
+                    { color: active ? color.panel : color.ink },
+                  ]}
+                >
+                  {option === 'workbook' ? 'Workbook' : 'Trades'}
+                </Text>
+              </Pressable>
             );
           })}
         </View>
       )}
-      {!showWorkbook && recent.length > 0 && (
-        <View style={styles.section}>
-          <Heading>Trade history</Heading>
-          <Panel style={{ gap: 0 }}>
-            {recent
-              .slice(0, showAll ? recent.length : 6)
-              .map((trade, index) => (
-                <Row
-                  key={trade.id}
-                  title={`${trade.symbol} · ${trade.side === 'buy' ? 'Buy' : 'Sell'}`}
-                  subtitle={`${dateLabel(trade.date)} · ${trade.quantity} units · ${trade.portfolio}`}
-                  href={edit('trade', { id: trade.id })}
-                  separated={index > 0}
-                />
-              ))}
-            {recent.length > 6 && (
-              <Action
-                label={showAll ? 'Show recent trades' : 'Show all trades'}
-                onPress={() => setShowAll(!showAll)}
-              />
+
+      {showWorkbook ? (
+        <Panel style={plan.list}>
+          {snapshot.workbookHoldings.map((position, index) => {
+            const unrealized = BigInt(position.thb_unrealized_minor);
+            return (
+              <View
+                key={position.id}
+                style={[
+                  plan.item,
+                  index > 0 && {
+                    borderTopWidth: StyleSheet.hairlineWidth,
+                    borderTopColor: color.line,
+                  },
+                ]}
+              >
+                <View style={plan.itemText}>
+                  <Text style={[plan.itemTitle, { color: color.ink }]}>
+                    {position.symbol}
+                  </Text>
+                  <Text style={[plan.caption, { color: color.muted }]}>
+                    {position.name} · Updated {dateLabel(position.as_of)}
+                  </Text>
+                </View>
+                <View style={plan.rightCol}>
+                  <Text style={[plan.money, { color: color.ink }]}>
+                    {money('THB', BigInt(position.thb_value_minor))}
+                  </Text>
+                  <Text
+                    style={[
+                      plan.smallMoney,
+                      {
+                        color:
+                          unrealized > 0n
+                            ? color.positive
+                            : unrealized < 0n
+                              ? color.spend
+                              : color.muted,
+                      },
+                    ]}
+                  >
+                    {(unrealized > 0n ? '+' : '') + money('THB', unrealized)}
+                  </Text>
+                </View>
+              </View>
+            );
+          })}
+        </Panel>
+      ) : (
+        <>
+          <Panel style={plan.list}>
+            {!positions.length ? (
+              <View style={plan.empty}>
+                <Notice>
+                  Record a trade and set a market price to track your holdings.
+                </Notice>
+              </View>
+            ) : (
+              positions.map(({ holding, quote, value }, index) => {
+                const unrealized =
+                  value === undefined
+                    ? undefined
+                    : BigInt(value) - holding.thbCost;
+                const nativeValue = quote
+                  ? nativeHoldingValue(holding, quote)
+                  : undefined;
+                return (
+                  <View
+                    key={JSON.stringify([
+                      holding.portfolio,
+                      holding.symbol,
+                      holding.currency,
+                    ])}
+                    style={[
+                      plan.holdingBlock,
+                      index > 0 && {
+                        borderTopWidth: StyleSheet.hairlineWidth,
+                        borderTopColor: color.line,
+                      },
+                    ]}
+                  >
+                    <View style={plan.holdingTop}>
+                      <View style={plan.itemText}>
+                        <Text style={[plan.itemTitle, { color: color.ink }]}>
+                          {holding.symbol}
+                        </Text>
+                        <Text style={[plan.caption, { color: color.muted }]}>
+                          {quantityLabel(holding.quantity)} units ·{' '}
+                          {holding.portfolio}
+                          {quote ? ` · ${dateLabel(quote.date)}` : ''}
+                        </Text>
+                      </View>
+                      <View style={plan.rightCol}>
+                        <Text style={[plan.money, { color: color.ink }]}>
+                          {value === undefined
+                            ? '—'
+                            : money('THB', BigInt(value))}
+                        </Text>
+                        {unrealized !== undefined ? (
+                          <Text
+                            style={[
+                              plan.smallMoney,
+                              {
+                                color:
+                                  unrealized > 0n
+                                    ? color.positive
+                                    : unrealized < 0n
+                                      ? color.spend
+                                      : color.muted,
+                              },
+                            ]}
+                          >
+                            {(unrealized > 0n ? '+' : '') +
+                              money('THB', unrealized)}
+                          </Text>
+                        ) : (
+                          <Text
+                            style={[
+                              plan.smallCaption,
+                              { color: color.warning },
+                            ]}
+                          >
+                            Price needed
+                          </Text>
+                        )}
+                      </View>
+                    </View>
+                    <View style={plan.holdingMeta}>
+                      <Text style={[plan.smallCaption, { color: color.muted }]}>
+                        Avg {holding.currency} {averageNativeCost(holding)}
+                        {quote && nativeValue !== undefined
+                          ? ` · Price ${holding.currency} ${quote.price}`
+                          : ''}
+                      </Text>
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() =>
+                          router.navigate(
+                            edit('quote', {
+                              symbol: holding.symbol,
+                              currency: holding.currency,
+                            }),
+                          )
+                        }
+                        style={({ pressed }) => [
+                          plan.inlinePill,
+                          {
+                            backgroundColor: dark ? '#2C2C2E' : '#F2F2F7',
+                            opacity: pressed ? 0.65 : 1,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[plan.inlinePillText, { color: color.ink }]}
+                        >
+                          {quote ? 'Update price' : 'Set price'}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                );
+              })
             )}
           </Panel>
-        </View>
+
+          {recent.length > 0 && (
+            <View style={plan.subSection}>
+              <Text
+                accessibilityRole="header"
+                style={[plan.subHeading, { color: color.muted }]}
+              >
+                Trade History
+              </Text>
+              <Panel style={plan.list}>
+                {recent
+                  .slice(0, showAll ? recent.length : 6)
+                  .map((trade, index) => (
+                    <Pressable
+                      key={trade.id}
+                      accessibilityRole="link"
+                      onPress={() =>
+                        router.navigate(edit('trade', { id: trade.id }))
+                      }
+                      style={({ pressed }) => [
+                        plan.item,
+                        index > 0 && {
+                          borderTopWidth: StyleSheet.hairlineWidth,
+                          borderTopColor: color.line,
+                        },
+                        { opacity: pressed ? 0.6 : 1 },
+                      ]}
+                    >
+                      <View style={plan.itemText}>
+                        <Text style={[plan.itemTitle, { color: color.ink }]}>
+                          {trade.symbol} ·{' '}
+                          {trade.side === 'buy' ? 'Buy' : 'Sell'}
+                        </Text>
+                        <Text style={[plan.caption, { color: color.muted }]}>
+                          {fullDateLabel(trade.date)} · {trade.quantity} units ·{' '}
+                          {trade.portfolio}
+                        </Text>
+                      </View>
+                      <SymbolView
+                        name="chevron.right"
+                        size={13}
+                        weight="semibold"
+                        tintColor={color.muted}
+                      />
+                    </Pressable>
+                  ))}
+                {recent.length > 6 && (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => setShowAll(!showAll)}
+                    style={({ pressed }) => [
+                      plan.moreRow,
+                      {
+                        borderTopWidth: StyleSheet.hairlineWidth,
+                        borderTopColor: color.line,
+                        opacity: pressed ? 0.6 : 1,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        plan.chipLabel,
+                        { color: dark ? color.ink : color.accent },
+                      ]}
+                    >
+                      {showAll ? 'Show recent trades' : 'Show all trades'}
+                    </Text>
+                  </Pressable>
+                )}
+              </Panel>
+            </View>
+          )}
+        </>
       )}
-    </>
+    </View>
   );
 }
 
 export default function PlanningScreen(): ReactElement {
   const { section: requested } = useLocalSearchParams<{ section?: string }>();
+  const router = useRouter();
   const [selected, setSelected] = useState<Section>();
-  const section =
-    selected ?? (requested === 'investments' ? 'investments' : 'subscriptions');
+  const section: Section =
+    selected ??
+    (requested === 'investments'
+      ? 'investments'
+      : requested === 'subscriptions'
+        ? 'subscriptions'
+        : 'all');
   const [snapshot, setSnapshot] = useState<TrackingSnapshot>();
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
   const color = usePalette();
+  const dark = useColorScheme() === 'dark';
   const focused = useIsFocused();
   const { state: appLock } = useAppLock();
   const activationRevision = appLock?.revision;
+
   useEffect(() => {
     if (!focused) return;
     let active = true;
@@ -526,63 +638,173 @@ export default function PlanningScreen(): ReactElement {
   }, [focused, retry, activationRevision]);
 
   return (
-    <Screen>
-      <View
-        style={{
-          flexDirection: 'row',
-          gap: 4,
-          backgroundColor: color.panel,
-          borderRadius: 18,
-          padding: 4,
-        }}
-      >
-        {tabs.map((tab) => (
-          <Pressable
-            key={tab.id}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: tab.id === section }}
-            onPress={() => setSelected(tab.id)}
-            style={{
-              flex: 1,
-              minHeight: 46,
-              justifyContent: 'center',
-              alignItems: 'center',
-              padding: 8,
-              borderRadius: 14,
-              backgroundColor: tab.id === section ? color.accent : color.panel,
-            }}
+    <>
+      <Stack.Screen options={{ title: 'Planning' }} />
+      <Stack.Toolbar placement="right">
+        <Stack.Toolbar.Menu
+          icon="plus"
+          title="Add item"
+          accessibilityLabel="Add subscription or record trade"
+        >
+          <Stack.Toolbar.MenuAction
+            onPress={() => router.navigate(edit('subscription'))}
           >
-            <Text
-              style={{
-                color: tab.id === section ? color.onAccent : color.ink,
-                textAlign: 'center',
-                fontSize: 15,
-                fontWeight: '700',
+            Add subscription
+          </Stack.Toolbar.MenuAction>
+          <Stack.Toolbar.MenuAction
+            onPress={() => router.navigate(edit('trade'))}
+          >
+            Record trade
+          </Stack.Toolbar.MenuAction>
+        </Stack.Toolbar.Menu>
+      </Stack.Toolbar>
+
+      <Screen
+        backgroundColor={dark ? '#141414' : color.canvas}
+        contentStyle={plan.screen}
+      >
+        <View style={[plan.segmentBar, { backgroundColor: color.panel }]}>
+          {tabs.map((tab) => {
+            const active = tab.id === section;
+            return (
+              <Pressable
+                key={tab.id}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                onPress={() => setSelected(tab.id)}
+                style={[
+                  plan.segment,
+                  { backgroundColor: active ? color.ink : 'transparent' },
+                ]}
+              >
+                <Text
+                  style={[
+                    plan.segmentLabel,
+                    { color: active ? color.panel : color.muted },
+                  ]}
+                >
+                  {tab.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {error ? (
+          <Panel style={plan.card}>
+            <Notice>Could not load subscriptions and investments.</Notice>
+            <Action
+              label="Try again"
+              onPress={() => {
+                setError(false);
+                setRetry((value) => value + 1);
               }}
-            >
-              {tab.label}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
-      {error ? (
-        <Panel>
-          <Notice>Could not load subscriptions and investments.</Notice>
-          <Action
-            label="Try again"
-            onPress={() => {
-              setError(false);
-              setRetry((value) => value + 1);
-            }}
-          />
-        </Panel>
-      ) : !snapshot ? (
-        <ActivityIndicator accessibilityLabel="Loading subscriptions and investments" />
-      ) : section === 'subscriptions' ? (
-        <SubscriptionOverview snapshot={snapshot} />
-      ) : (
-        <InvestmentOverview snapshot={snapshot} />
-      )}
-    </Screen>
+            />
+          </Panel>
+        ) : !snapshot ? (
+          <ActivityIndicator accessibilityLabel="Loading subscriptions and investments" />
+        ) : (
+          <>
+            {(section === 'all' || section === 'subscriptions') && (
+              <SubscriptionsSection snapshot={snapshot} dark={dark} />
+            )}
+            {(section === 'all' || section === 'investments') && (
+              <InvestmentsSection snapshot={snapshot} dark={dark} />
+            )}
+          </>
+        )}
+      </Screen>
+    </>
   );
 }
+
+const plan = StyleSheet.create({
+  screen: { gap: 16, paddingTop: 12 },
+  card: { borderRadius: 22, padding: 16, gap: 12 },
+  segmentBar: {
+    flexDirection: 'row',
+    borderRadius: 22,
+    padding: 4,
+    gap: 2,
+  },
+  segment: {
+    flex: 1,
+    minHeight: 38,
+    borderRadius: 18,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+  },
+  segmentLabel: { fontSize: 13, fontWeight: '600' },
+  section: { gap: 8 },
+  subSection: { gap: 8, paddingTop: 6 },
+  subHeading: { fontSize: 13, fontWeight: '600', paddingHorizontal: 4 },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  sectionTitle: { fontSize: 16, fontWeight: '600' },
+  list: { borderRadius: 22, padding: 0, gap: 0 },
+  item: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 15,
+    paddingVertical: 11,
+    minHeight: 58,
+  },
+  iconBadge: {
+    width: 34,
+    height: 34,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  itemText: { flex: 1, minWidth: 0, gap: 2 },
+  itemTitle: { fontSize: 15, fontWeight: '500' },
+  caption: { fontSize: 13 },
+  smallCaption: { fontSize: 12 },
+  rightCol: { alignItems: 'flex-end', gap: 2, flexShrink: 0 },
+  money: {
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    fontSize: 14,
+    fontWeight: '500',
+    fontVariant: ['tabular-nums'],
+  },
+  smallMoney: {
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    fontSize: 12,
+    fontWeight: '500',
+    fontVariant: ['tabular-nums'],
+  },
+  sourceRow: { flexDirection: 'row', gap: 8 },
+  chip: {
+    borderRadius: 20,
+    minHeight: 34,
+    paddingHorizontal: 14,
+    justifyContent: 'center',
+  },
+  chipLabel: { fontSize: 13, fontWeight: '600' },
+  holdingBlock: { paddingHorizontal: 15, paddingVertical: 11, gap: 8 },
+  holdingTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  holdingMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  inlinePill: {
+    borderRadius: 14,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+  },
+  inlinePillText: { fontSize: 12, fontWeight: '600' },
+  moreRow: {
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  empty: { padding: 16 },
+});

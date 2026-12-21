@@ -4,7 +4,17 @@ const modelName = /^gemini-[a-z0-9][a-z0-9.-]{0,119}$/;
 export const questionLimit = 500;
 
 export type GeminiModel = Readonly<{ id: string; label: string }>;
-export type GeminiAnswer = Readonly<{ text: string; totalTokens?: number }>;
+export type GeminiAnswer = Readonly<{
+  text: string;
+  thought?: string;
+  totalTokens?: number;
+}>;
+export type GeminiStreamChunk = Readonly<{
+  thoughtDelta: string;
+  textDelta: string;
+  finishReason?: string;
+  totalTokens?: number;
+}>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -102,7 +112,10 @@ export function spendingRequest(
         parts: [{ text: JSON.stringify({ question: prompt, report: data }) }],
       },
     ],
-    generationConfig: { maxOutputTokens: 1024 },
+    generationConfig: {
+      maxOutputTokens: 4096,
+      thinkingConfig: { includeThoughts: true },
+    },
   });
 }
 
@@ -124,7 +137,11 @@ export function readGeminiAnswer(source: string): GeminiAnswer {
     throw new Error('Gemini did not return a text answer.');
   }
   if (candidate.finishReason && candidate.finishReason !== 'STOP') {
-    throw new Error('Gemini ended the response early. Try a shorter question.');
+    throw new Error(
+      candidate.finishReason === 'MAX_TOKENS'
+        ? 'Gemini reached the response length limit. Try a narrower question.'
+        : 'Gemini ended the response early. Try different wording.',
+    );
   }
   const parts: readonly unknown[] = candidate.content.parts;
   const text = parts
@@ -142,6 +159,44 @@ export function readGeminiAnswer(source: string): GeminiAnswer {
     : undefined;
   return {
     text,
+    ...(typeof usage === 'number' && Number.isSafeInteger(usage) && usage >= 0
+      ? { totalTokens: usage }
+      : {}),
+  };
+}
+
+export function readGeminiStreamChunk(source: string): GeminiStreamChunk {
+  const data = decode(source);
+  if (isRecord(data.promptFeedback) && data.promptFeedback.blockReason) {
+    throw new Error(
+      'Gemini could not answer this question. Try different wording.',
+    );
+  }
+  const candidate: unknown = Array.isArray(data.candidates)
+    ? data.candidates[0]
+    : undefined;
+  let thoughtDelta = '';
+  let textDelta = '';
+  let finishReason: string | undefined;
+  if (isRecord(candidate)) {
+    if (typeof candidate.finishReason === 'string') {
+      finishReason = candidate.finishReason;
+    }
+    if (isRecord(candidate.content) && Array.isArray(candidate.content.parts)) {
+      for (const part of candidate.content.parts) {
+        if (!isRecord(part) || typeof part.text !== 'string') continue;
+        if (part.thought === true) thoughtDelta += part.text;
+        else textDelta += part.text;
+      }
+    }
+  }
+  const usage = isRecord(data.usageMetadata)
+    ? data.usageMetadata.totalTokenCount
+    : undefined;
+  return {
+    thoughtDelta,
+    textDelta,
+    ...(finishReason ? { finishReason } : {}),
     ...(typeof usage === 'number' && Number.isSafeInteger(usage) && usage >= 0
       ? { totalTokens: usage }
       : {}),

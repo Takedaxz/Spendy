@@ -7,6 +7,8 @@ export type AppLockState = Readonly<{
   autoAuthenticate: 0 | 1;
 }>;
 
+export type GeminiChunkEvent = Readonly<{ raw: string }>;
+
 export type AppAppearance = 'light' | 'dark';
 
 type PhaseZeroModule = {
@@ -35,10 +37,15 @@ type PhaseZeroModule = {
   chooseGeminiModel(model: string): Promise<void>;
   geminiModels(token: string): Promise<string>;
   askGemini(model: string, body: string): Promise<string>;
+  askGeminiStream(model: string, body: string): Promise<string>;
   cancelGeminiRequest(): Promise<void>;
   addListener(
     event: 'appLockChanged',
     listener: (state: AppLockState) => void,
+  ): { remove(): void };
+  addListener(
+    event: 'geminiChunk',
+    listener: (payload: GeminiChunkEvent) => void,
   ): { remove(): void };
   prepareQueue(): Promise<void>;
   inspectQueue(): Promise<string>;

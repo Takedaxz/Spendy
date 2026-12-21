@@ -51,7 +51,7 @@ final class GeminiAccess: NSObject {
     private override init() {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 30
-        config.timeoutIntervalForResource = 30
+        config.timeoutIntervalForResource = 90
         config.urlCache = nil
         config.httpCookieStorage = nil
         session = URLSession(configuration: config, delegate: GeminiSessionDelegate(), delegateQueue: nil)
@@ -129,6 +129,37 @@ final class GeminiAccess: NSObject {
         return try await request(path: "/v1beta/models/\(model):generateContent", body: Data(body.utf8))
     }
 
+    func generateStream(
+        model: String,
+        body: String,
+        onChunk: @escaping @Sendable (String) -> Void
+    ) async throws -> String {
+        try validateModel(model)
+        guard model == UserDefaults.standard.string(forKey: Self.modelPreference) else { throw GeminiError.model }
+        guard body.utf8.count <= 16_384 else { throw GeminiError.request }
+        try InteractivePrivacy.shared.requireAccess()
+        guard pending == nil else { throw GeminiError.busy }
+        guard let apiKey = try key() else { throw GeminiError.missingKey }
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "generativelanguage.googleapis.com"
+        components.path = "/v1beta/models/\(model):streamGenerateContent"
+        components.queryItems = [URLQueryItem(name: "alt", value: "sse")]
+        guard let url = components.url else { throw GeminiError.request }
+        var urlRequest = URLRequest(url: url)
+        urlRequest.httpMethod = "POST"
+        urlRequest.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
+        urlRequest.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        urlRequest.httpBody = Data(body.utf8)
+        let task = Task { [session] in
+            try await Self.loadStream(urlRequest, session: session, onChunk: onChunk)
+        }
+        pending = task
+        defer { pending = nil }
+        return try await task.value
+    }
+
     func cancel() {
         pending?.cancel()
     }
@@ -179,6 +210,41 @@ final class GeminiAccess: NSObject {
             try Task.checkCancellation()
             guard let text = String(data: data, encoding: .utf8) else { throw GeminiError.response }
             return text
+        } catch let error as GeminiError {
+            throw error
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        } catch {
+            throw GeminiError.network
+        }
+    }
+
+    private nonisolated static func loadStream(
+        _ request: URLRequest,
+        session: URLSession,
+        onChunk: @escaping @Sendable (String) -> Void
+    ) async throws -> String {
+        do {
+            let (bytes, response) = try await session.bytes(for: request)
+            guard let http = response as? HTTPURLResponse else { throw GeminiError.response }
+            guard (200...299).contains(http.statusCode) else { throw GeminiError.status(http.statusCode) }
+            var totalBytes = 0
+            var lastPayload = ""
+            for try await line in bytes.lines {
+                try Task.checkCancellation()
+                totalBytes += line.utf8.count
+                guard totalBytes < 2 * 1024 * 1024 else { throw GeminiError.response }
+                guard line.hasPrefix("data:") else { continue }
+                let payload = line.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !payload.isEmpty, payload != "[DONE]" else { continue }
+                lastPayload = payload
+                onChunk(payload)
+            }
+            try Task.checkCancellation()
+            guard !lastPayload.isEmpty else { throw GeminiError.response }
+            return lastPayload
         } catch let error as GeminiError {
             throw error
         } catch is CancellationError {
