@@ -1,9 +1,18 @@
 import { useFocusEffect } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
 import { useCallback, useRef, useState, type ReactElement } from 'react';
-import { Alert, Text, TextInput, View } from 'react-native';
+import {
+  Alert,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  useColorScheme,
+} from 'react-native';
 import { listGeminiModels, type GeminiModel } from '../ai/gemini';
 import { phaseZeroNative } from '../services/phase-zero/native';
-import { Action, Heading, Notice, Panel, styles, usePalette } from './spendy';
+import { Panel, usePalette } from './spendy';
 
 type Configuration = Awaited<
   ReturnType<ReturnType<typeof phaseZeroNative>['geminiConfiguration']>
@@ -11,13 +20,16 @@ type Configuration = Awaited<
 
 export function GeminiSettings(): ReactElement {
   const color = usePalette();
+  const dark = useColorScheme() === 'dark';
   const [configuration, setConfiguration] = useState<Configuration>();
   const [keyDraft, setKeyDraft] = useState('');
+  const [revealKey, setRevealKey] = useState(false);
   const [models, setModels] = useState<GeminiModel[]>([]);
   const [busy, setBusy] = useState<'settings' | 'models'>();
   const [status, setStatus] = useState('');
   const operation = useRef<AbortController | null>(null);
   const configured = configuration?.configured === 'yes';
+  const secondaryBg = dark ? '#2C2C2E' : '#F2F2F7';
 
   useFocusEffect(
     useCallback(() => {
@@ -40,6 +52,7 @@ export function GeminiSettings(): ReactElement {
         if (operation.current)
           void module.cancelGeminiRequest().catch(() => undefined);
         setKeyDraft('');
+        setRevealKey(false);
       };
     }, []),
   );
@@ -75,6 +88,7 @@ export function GeminiSettings(): ReactElement {
     const next = await module.geminiConfiguration();
     if (signal.aborted) return;
     setKeyDraft('');
+    setRevealKey(false);
     setModels([]);
     setConfiguration(next);
     setStatus('Gemini key saved. Load models to check the connection.');
@@ -98,6 +112,7 @@ export function GeminiSettings(): ReactElement {
               setModels([]);
               setConfiguration(next);
               setKeyDraft('');
+              setRevealKey(false);
               setStatus('Gemini key removed.');
             });
           },
@@ -106,53 +121,117 @@ export function GeminiSettings(): ReactElement {
     );
   }
 
-  const inputStyle = {
-    backgroundColor: color.canvas,
-    color: color.ink,
-    minHeight: 48,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    fontSize: 17,
-  } as const;
   return (
-    <View style={styles.section}>
-      <Heading>Gemini</Heading>
-      <Panel>
-        {configuration?.model ? (
-          <Notice>Model · {configuration.model}</Notice>
-        ) : null}
-        <Notice>
-          Your own Gemini API key is stored in iPhone Keychain. Google may
-          charge for requests under your account.
-        </Notice>
-        <TextInput
-          accessibilityLabel="Gemini API key"
-          placeholder={configured ? 'Replace API key' : 'Enter API key'}
-          placeholderTextColor={color.muted}
-          secureTextEntry
-          value={keyDraft}
-          onChangeText={setKeyDraft}
-          maxLength={256}
-          editable={!busy}
-          autoCorrect={false}
-          autoCapitalize="none"
-          style={inputStyle}
-        />
-        <View style={styles.actions}>
-          <Action
-            label="Save key"
-            primary
+    <View style={gemini.section}>
+      <Text
+        accessibilityRole="header"
+        style={[gemini.sectionLabel, { color: color.muted }]}
+      >
+        Gemini AI Assistant
+      </Text>
+      <Panel style={gemini.card}>
+        <View style={gemini.header}>
+          <View style={gemini.headerLead}>
+            <View
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+              style={[gemini.iconWrap, { backgroundColor: color.ink + '0C' }]}
+            >
+              <SymbolView
+                name="sparkles"
+                size={15}
+                weight="medium"
+                tintColor={color.ink}
+              />
+            </View>
+            <View style={gemini.headerText}>
+              <Text style={[gemini.title, { color: color.ink }]}>
+                API Key & Model
+              </Text>
+              <Text style={[gemini.caption, { color: color.muted }]}>
+                {configuration?.model ? configuration.model : 'No model chosen'}
+              </Text>
+            </View>
+          </View>
+          <View
+            style={[
+              gemini.pill,
+              {
+                backgroundColor: configured
+                  ? dark
+                    ? '#1A332A'
+                    : '#E8F6F0'
+                  : secondaryBg,
+              },
+            ]}
+          >
+            <Text
+              style={[
+                gemini.pillText,
+                { color: configured ? color.positive : color.muted },
+              ]}
+            >
+              {configured ? 'Connected' : 'Not set'}
+            </Text>
+          </View>
+        </View>
+
+        <View style={[gemini.inputRow, { backgroundColor: secondaryBg }]}>
+          <TextInput
+            accessibilityLabel="Gemini API key"
+            placeholder={configured ? 'Replace API key' : 'Enter API key'}
+            placeholderTextColor={color.muted}
+            secureTextEntry={!revealKey}
+            value={keyDraft}
+            onChangeText={setKeyDraft}
+            maxLength={256}
+            editable={!busy}
+            autoCorrect={false}
+            autoCapitalize="none"
+            style={[gemini.input, { color: color.ink }]}
+          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={revealKey ? 'Hide API key' : 'Show API key'}
+            onPress={() => setRevealKey((value) => !value)}
+            style={({ pressed }) => [
+              gemini.eyeButton,
+              { opacity: pressed ? 0.6 : 1 },
+            ]}
+          >
+            <SymbolView
+              name={revealKey ? 'eye.slash' : 'eye'}
+              size={16}
+              weight="medium"
+              tintColor={color.muted}
+            />
+          </Pressable>
+        </View>
+
+        <View style={gemini.actions}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ disabled: !!busy || !keyDraft.trim() }}
             disabled={!!busy || !keyDraft.trim()}
             onPress={() => {
               void run('settings', saveKey);
             }}
-          />
+            style={({ pressed }) => [
+              gemini.button,
+              {
+                backgroundColor: color.ink,
+                opacity: pressed || busy || !keyDraft.trim() ? 0.45 : 1,
+              },
+            ]}
+          >
+            <Text style={[gemini.buttonLabel, { color: color.panel }]}>
+              Save key
+            </Text>
+          </Pressable>
           {configured && (
-            <Action label="Remove key" disabled={!!busy} onPress={removeKey} />
-          )}
-          {configured && (
-            <Action
-              label="Load models"
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !!busy }}
               disabled={!!busy}
               onPress={() => {
                 void run('models', async (signal) => {
@@ -170,31 +249,43 @@ export function GeminiSettings(): ReactElement {
                   );
                 });
               }}
-            />
+              style={({ pressed }) => [
+                gemini.button,
+                {
+                  backgroundColor: secondaryBg,
+                  opacity: pressed || busy ? 0.6 : 1,
+                },
+              ]}
+            >
+              <Text style={[gemini.buttonLabel, { color: color.ink }]}>
+                Load models
+              </Text>
+            </Pressable>
+          )}
+          {configured && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !!busy }}
+              disabled={!!busy}
+              onPress={removeKey}
+              style={({ pressed }) => [
+                gemini.button,
+                {
+                  backgroundColor: dark ? '#3B1E22' : '#FDECEE',
+                  opacity: pressed || busy ? 0.6 : 1,
+                },
+              ]}
+            >
+              <Text style={[gemini.buttonLabel, { color: color.spend }]}>
+                Remove
+              </Text>
+            </Pressable>
           )}
         </View>
-        {models.map(({ id, label }) => (
-          <Action
-            key={id}
-            label={label === id ? id : `${label} · ${id}`}
-            primary={id === configuration?.model}
-            disabled={!!busy}
-            onPress={() => {
-              void run('settings', async (signal) => {
-                const module = phaseZeroNative();
-                await module.chooseGeminiModel(id);
-                const next = await module.geminiConfiguration();
-                if (!signal.aborted) {
-                  setConfiguration(next);
-                  setModels([]);
-                }
-              });
-            }}
-          />
-        ))}
+
         {busy === 'models' && (
-          <Action
-            label="Stop request"
+          <Pressable
+            accessibilityRole="button"
             onPress={() => {
               operation.current?.abort();
               void phaseZeroNative()
@@ -202,14 +293,154 @@ export function GeminiSettings(): ReactElement {
                 .catch(() => undefined);
               setStatus('Model request stopped.');
             }}
-          />
+            style={({ pressed }) => [
+              gemini.stopButton,
+              {
+                backgroundColor: secondaryBg,
+                opacity: pressed ? 0.6 : 1,
+              },
+            ]}
+          >
+            <Text style={[gemini.buttonLabel, { color: color.ink }]}>
+              Stop request
+            </Text>
+          </Pressable>
         )}
-        {(busy || status) && (
-          <Text accessibilityLiveRegion="polite" style={{ color: color.muted }}>
-            {status || 'Working…'}
-          </Text>
+
+        {models.length > 0 && (
+          <View style={[gemini.modelList, { borderTopColor: color.line }]}>
+            {models.map(({ id, label }, index) => {
+              const selected = id === configuration?.model;
+              return (
+                <Pressable
+                  key={id}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: selected, disabled: !!busy }}
+                  disabled={!!busy}
+                  onPress={() => {
+                    void run('settings', async (signal) => {
+                      const module = phaseZeroNative();
+                      await module.chooseGeminiModel(id);
+                      const next = await module.geminiConfiguration();
+                      if (!signal.aborted) {
+                        setConfiguration(next);
+                        setModels([]);
+                        setStatus(`Model updated to ${id}.`);
+                      }
+                    });
+                  }}
+                  style={({ pressed }) => [
+                    gemini.modelRow,
+                    index > 0 && {
+                      borderTopWidth: StyleSheet.hairlineWidth,
+                      borderTopColor: color.line,
+                    },
+                    { opacity: pressed || busy ? 0.6 : 1 },
+                  ]}
+                >
+                  <View style={gemini.headerText}>
+                    <Text style={[gemini.title, { color: color.ink }]}>
+                      {label}
+                    </Text>
+                    {label !== id && (
+                      <Text style={[gemini.caption, { color: color.muted }]}>
+                        {id}
+                      </Text>
+                    )}
+                  </View>
+                  {selected && (
+                    <SymbolView
+                      name="checkmark"
+                      size={14}
+                      weight="semibold"
+                      tintColor={color.ink}
+                    />
+                  )}
+                </Pressable>
+              );
+            })}
+          </View>
         )}
       </Panel>
+      <Text
+        accessibilityLiveRegion="polite"
+        style={[gemini.footer, { color: color.muted }]}
+      >
+        {status ||
+          (busy
+            ? 'Working…'
+            : 'Stored in iPhone Keychain. Google may charge for requests under your account.')}
+      </Text>
     </View>
   );
 }
+
+const gemini = StyleSheet.create({
+  section: { gap: 8 },
+  sectionLabel: { fontSize: 13, fontWeight: '600', paddingHorizontal: 4 },
+  card: { borderRadius: 22, padding: 16, gap: 12 },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  headerLead: { flex: 1, minWidth: 0, flexDirection: 'row', gap: 12 },
+  headerText: { flex: 1, minWidth: 0, gap: 2 },
+  iconWrap: {
+    width: 30,
+    height: 30,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  title: { fontSize: 15, fontWeight: '500' },
+  caption: { fontSize: 13 },
+  pill: { borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4 },
+  pillText: { fontSize: 12, fontWeight: '600' },
+  inputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 14,
+    borderCurve: 'continuous',
+    minHeight: 44,
+    paddingLeft: 13,
+    paddingRight: 4,
+  },
+  input: { flex: 1, fontSize: 15, paddingVertical: 10 },
+  eyeButton: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  button: {
+    borderRadius: 20,
+    borderCurve: 'continuous',
+    minHeight: 38,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  stopButton: {
+    borderRadius: 20,
+    borderCurve: 'continuous',
+    minHeight: 38,
+    paddingHorizontal: 14,
+    alignSelf: 'flex-start',
+    justifyContent: 'center',
+  },
+  buttonLabel: { fontSize: 13, fontWeight: '600' },
+  modelList: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 4 },
+  modelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingVertical: 10,
+    minHeight: 44,
+  },
+  footer: { fontSize: 13, lineHeight: 18, paddingHorizontal: 4 },
+});

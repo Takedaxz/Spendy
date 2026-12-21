@@ -1,4 +1,5 @@
 import { Link, Stack, useRouter } from 'expo-router';
+import { SymbolView, type SFSymbol } from 'expo-symbols';
 import {
   useEffect,
   useEffectEvent,
@@ -63,7 +64,7 @@ const dateDisplay = new Intl.DateTimeFormat('en-US', {
 });
 
 type GroupedField = {
-  mark: string;
+  symbol: SFSymbol;
   line?: string;
   badge?: string;
 };
@@ -147,10 +148,10 @@ function Options({
 }
 
 function FieldMark({
-  mark,
+  symbol,
   colors,
 }: {
-  mark: string;
+  symbol: SFSymbol;
   colors: Palette;
 }): ReactElement {
   return (
@@ -159,9 +160,12 @@ function FieldMark({
       importantForAccessibility="no-hide-descendants"
       style={[styles.fieldMark, { backgroundColor: colors.ink + '0C' }]}
     >
-      <Text style={{ color: colors.ink, fontSize: 15, fontWeight: '600' }}>
-        {mark}
-      </Text>
+      <SymbolView
+        name={symbol}
+        size={15}
+        weight="medium"
+        tintColor={colors.ink}
+      />
     </View>
   );
 }
@@ -200,7 +204,7 @@ function Field({
           : styles.field
       }
     >
-      {grouped && <FieldMark mark={grouped.mark} colors={colors} />}
+      {grouped && <FieldMark symbol={grouped.symbol} colors={colors} />}
       <View style={grouped ? styles.groupFieldBody : styles.field}>
         <Text
           style={{ color: colors.muted, fontSize: grouped ? 13 : undefined }}
@@ -289,7 +293,7 @@ function ChoiceField({
           },
         ]}
       >
-        {grouped && <FieldMark mark={grouped.mark} colors={colors} />}
+        {grouped && <FieldMark symbol={grouped.symbol} colors={colors} />}
         <View style={styles.groupFieldBody}>
           {grouped && (
             <Text style={{ color: colors.muted, fontSize: 13 }}>{label}</Text>
@@ -708,13 +712,13 @@ export default function ManualLedgerScreen({
     category !== categoryId,
   );
   function groupField(
-    mark: string,
+    symbol: SFSymbol,
     separated = true,
     badge?: string,
   ): GroupedField | undefined {
     return showAmountHero
       ? {
-          mark,
+          symbol,
           ...(separated ? { line: palette.line } : {}),
           ...(badge ? { badge } : {}),
         }
@@ -1431,14 +1435,14 @@ export default function ManualLedgerScreen({
                       selected={source}
                       onSelect={setAccountId}
                       colors={colors}
-                      grouped={groupField('◈', false)}
+                      grouped={groupField('building.columns', false)}
                     />
                   )}
                   {movingMoney && (
                     <>
                       <ChoiceField
                         label="To account"
-                        grouped={groupField('↪')}
+                        grouped={groupField('arrow.right')}
                         options={destinations}
                         selected={destination}
                         onSelect={setDestinationId}
@@ -1458,7 +1462,7 @@ export default function ManualLedgerScreen({
                       }
                       placeholder={showAmountHero ? 'Optional' : undefined}
                       grouped={groupField(
-                        '▤',
+                        'storefront',
                         true,
                         matched ? 'Rule matched' : undefined,
                       )}
@@ -1470,7 +1474,7 @@ export default function ManualLedgerScreen({
                   {categorized && splits.length === 0 && (
                     <ChoiceField
                       label="Category"
-                      grouped={groupField('◇')}
+                      grouped={groupField('tag')}
                       options={categories}
                       selected={category}
                       onSelect={setCategoryId}
@@ -1484,7 +1488,7 @@ export default function ManualLedgerScreen({
                     <>
                       <ChoiceField
                         label="Original expense"
-                        grouped={groupField('↶', false)}
+                        grouped={groupField('arrow.uturn.backward', false)}
                         options={expenses}
                         selected={original}
                         onSelect={(id) => {
@@ -1501,7 +1505,7 @@ export default function ManualLedgerScreen({
                       {refundCategories.length > 1 && (
                         <ChoiceField
                           label="Category to refund"
-                          grouped={groupField('◇')}
+                          grouped={groupField('tag')}
                           options={refundCategories}
                           selected={refundCategory ?? ''}
                           onSelect={setRefundCategoryId}
@@ -1514,7 +1518,7 @@ export default function ManualLedgerScreen({
                   {mode === 'transfer' && (
                     <Field
                       label="Fee in baht (optional)"
-                      grouped={groupField('฿')}
+                      grouped={groupField('banknote')}
                       value={fee}
                       change={setFee}
                       colors={colors}
@@ -1528,7 +1532,7 @@ export default function ManualLedgerScreen({
                         label={showAmountHero ? 'Date' : 'Date (YYYY-MM-DD)'}
                         display={showAmountHero ? prettyDate : undefined}
                         placeholder={showAmountHero ? 'YYYY-MM-DD' : undefined}
-                        grouped={groupField('▦', true, 'ICT')}
+                        grouped={groupField('calendar', true, 'ICT')}
                         value={date}
                         change={setDate}
                         colors={colors}
@@ -1543,7 +1547,7 @@ export default function ManualLedgerScreen({
                         placeholder={
                           showAmountHero ? 'Optional memo' : undefined
                         }
-                        grouped={groupField('≡')}
+                        grouped={groupField('note.text')}
                         value={note}
                         change={setNote}
                         colors={colors}
