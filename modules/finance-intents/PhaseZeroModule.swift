@@ -111,6 +111,10 @@ public final class PhaseZeroModule: Module {
             }
         }
 
+        AsyncFunction("pickChatImages") { (limit: Int) async throws -> [[String: String]] in
+            try await GeminiAccess.shared.pickImages(limit: limit)
+        }
+
         AsyncFunction("cancelGeminiRequest") { () async in
             await GeminiAccess.shared.cancel()
         }

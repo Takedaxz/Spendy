@@ -38,6 +38,7 @@ type PhaseZeroModule = {
   geminiModels(token: string): Promise<string>;
   askGemini(model: string, body: string): Promise<string>;
   askGeminiStream(model: string, body: string): Promise<string>;
+  pickChatImages(limit: number): Promise<{ mimeType: string; data: string }[]>;
   cancelGeminiRequest(): Promise<void>;
   addListener(
     event: 'appLockChanged',

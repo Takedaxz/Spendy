@@ -1,4 +1,5 @@
 import type { SpendingReport } from './spending-report.ts';
+import type { GeminiFunctionCall, GeminiFunctionDeclaration } from './tools.ts';
 
 const modelName = /^gemini-[a-z0-9][a-z0-9.-]{0,119}$/;
 export const questionLimit = 500;
@@ -9,9 +10,15 @@ export type GeminiAnswer = Readonly<{
   thought?: string;
   totalTokens?: number;
 }>;
+export type GeminiContent = {
+  role: 'user' | 'model';
+  parts: Record<string, unknown>[];
+};
 export type GeminiStreamChunk = Readonly<{
   thoughtDelta: string;
   textDelta: string;
+  functionCalls: readonly GeminiFunctionCall[];
+  modelParts: readonly Record<string, unknown>[];
   finishReason?: string;
   totalTokens?: number;
 }>;
@@ -165,6 +172,28 @@ export function readGeminiAnswer(source: string): GeminiAnswer {
   };
 }
 
+export function spendingToolRequest(
+  contents: readonly GeminiContent[],
+  declarations: readonly GeminiFunctionDeclaration[],
+  today: string,
+): string {
+  return JSON.stringify({
+    systemInstruction: {
+      parts: [
+        {
+          text: `You are Spendy's personal finance assistant. Reply in Thai or English to match the user. Today is ${today} (Asia/Bangkok, currency THB). Use the provided tools to inspect accounts, categories, monthly summaries, daily spend, subscriptions, investments, and transactions before answering or creating records. For creating expenses, income, transfers, subscriptions, trades, quotes, accounts, or categories, call the matching write tool so the user gets a confirmation card to approve—never claim a record is already saved before they confirm. Keep answers concise and formatted in clean Markdown.`,
+        },
+      ],
+    },
+    contents,
+    tools: [{ functionDeclarations: declarations }],
+    generationConfig: {
+      maxOutputTokens: 4096,
+      thinkingConfig: { includeThoughts: true },
+    },
+  });
+}
+
 export function readGeminiStreamChunk(source: string): GeminiStreamChunk {
   const data = decode(source);
   if (isRecord(data.promptFeedback) && data.promptFeedback.blockReason) {
@@ -177,6 +206,8 @@ export function readGeminiStreamChunk(source: string): GeminiStreamChunk {
     : undefined;
   let thoughtDelta = '';
   let textDelta = '';
+  const functionCalls: GeminiFunctionCall[] = [];
+  const modelParts: Record<string, unknown>[] = [];
   let finishReason: string | undefined;
   if (isRecord(candidate)) {
     if (typeof candidate.finishReason === 'string') {
@@ -184,9 +215,23 @@ export function readGeminiStreamChunk(source: string): GeminiStreamChunk {
     }
     if (isRecord(candidate.content) && Array.isArray(candidate.content.parts)) {
       for (const part of candidate.content.parts) {
-        if (!isRecord(part) || typeof part.text !== 'string') continue;
-        if (part.thought === true) thoughtDelta += part.text;
-        else textDelta += part.text;
+        if (!isRecord(part)) continue;
+        modelParts.push(part);
+        if (typeof part.text === 'string') {
+          if (part.thought === true) thoughtDelta += part.text;
+          else textDelta += part.text;
+        }
+        if (
+          isRecord(part.functionCall) &&
+          typeof part.functionCall.name === 'string'
+        ) {
+          functionCalls.push({
+            name: part.functionCall.name,
+            args: isRecord(part.functionCall.args)
+              ? part.functionCall.args
+              : {},
+          });
+        }
       }
     }
   }
@@ -196,6 +241,8 @@ export function readGeminiStreamChunk(source: string): GeminiStreamChunk {
   return {
     thoughtDelta,
     textDelta,
+    functionCalls,
+    modelParts,
     ...(finishReason ? { finishReason } : {}),
     ...(typeof usage === 'number' && Number.isSafeInteger(usage) && usage >= 0
       ? { totalTokens: usage }

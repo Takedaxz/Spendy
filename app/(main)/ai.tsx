@@ -2,14 +2,15 @@ import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { SymbolView, type SFSymbol } from 'expo-symbols';
 import {
   useCallback,
-  useMemo,
   useRef,
   useState,
+  type ComponentRef,
   type ReactElement,
   type ReactNode,
 } from 'react';
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -24,14 +25,55 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   questionLimit,
   readGeminiStreamChunk,
-  spendingRequest,
+  spendingToolRequest,
+  type GeminiContent,
 } from '../../src/ai/gemini';
-import { spendingReport } from '../../src/ai/spending-report';
+import {
+  buildPendingWriteAction,
+  executeReadTool,
+  isWriteTool,
+  spendyToolDeclarations,
+  toolLabels,
+  type PendingToolAction,
+} from '../../src/ai/tools';
+import { bangkokDate } from '../../src/domain/reporting-date';
 import { phaseZeroNative } from '../../src/services/phase-zero/native';
-import { LedgerStatus, Notice, Panel, usePalette } from '../../src/ui/spendy';
+import type { TrackingSnapshot } from '../../src/services/tracking';
+import { LedgerStatus, Panel, usePalette } from '../../src/ui/spendy';
 import { useLedger } from '../../src/ui/use-ledger';
 
 type Configuration = { configured: 'yes' | 'no'; model: string };
+type ChatImage = Readonly<{ mimeType: string; data: string }>;
+type ChatTurn = Readonly<{
+  id: string;
+  userText: string;
+  images?: readonly ChatImage[];
+  thoughtText: string;
+  thoughtOpen: boolean;
+  answerText: string;
+  toolsUsed: readonly string[];
+  actions: readonly PendingToolAction[];
+  totalTokens?: number;
+}>;
+
+const maxSessionTurns = 5;
+
+function trimConversation(contents: GeminiContent[]): GeminiContent[] {
+  const userStarts: number[] = [];
+  for (let i = 0; i < contents.length; i += 1) {
+    const item = contents[i];
+    if (
+      item &&
+      item.role === 'user' &&
+      !item.parts.some((part) => 'functionResponse' in part)
+    ) {
+      userStarts.push(i);
+    }
+  }
+  if (userStarts.length <= maxSessionTurns) return contents;
+  const cut = userStarts[userStarts.length - maxSessionTurns] ?? 0;
+  return contents.slice(cut);
+}
 
 const suggestions: readonly {
   label: string;
@@ -46,10 +88,10 @@ const suggestions: readonly {
     symbol: 'chart.bar',
   },
   {
-    label: 'Compare to last month',
-    subtitle: 'Month-over-month changes',
-    prompt: 'How does my spending this month compare to last month?',
-    symbol: 'arrow.left.arrow.right',
+    label: 'Upcoming subscriptions',
+    subtitle: 'Renewals & monthly cost',
+    prompt: 'Show my active subscriptions and total monthly cost.',
+    symbol: 'arrow.triangle.2.circlepath',
   },
   {
     label: 'เดือนนี้ใช้เงินเท่าไร?',
@@ -96,16 +138,40 @@ function renderInline(
   });
 }
 
+function parseTableCells(line: string): string[] {
+  const cleaned = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  return cleaned.split('|').map((cell) => cell.trim());
+}
+
+function isTableSeparator(line: string): boolean {
+  const cells = parseTableCells(line);
+  return cells.length > 0 && cells.every((cell) => /^:?-{2,}:?$/.test(cell));
+}
+
+function tableAlignments(
+  separatorLine: string,
+): ('left' | 'center' | 'right')[] {
+  return parseTableCells(separatorLine).map((cell) => {
+    const left = cell.startsWith(':');
+    const right = cell.endsWith(':');
+    if (left && right) return 'center';
+    if (right) return 'right';
+    return 'left';
+  });
+}
+
 function MarkdownAnswer({
   text,
   ink,
   muted,
   codeBg,
+  lineColor,
 }: {
   text: string;
   ink: string;
   muted: string;
   codeBg: string;
+  lineColor: string;
 }): ReactElement {
   const lines = text.split(/\r?\n/);
   const nodes: ReactElement[] = [];
@@ -114,6 +180,88 @@ function MarkdownAnswer({
     const raw = lines[i] ?? '';
     const trimmed = raw.trim();
     if (!trimmed) continue;
+
+    const nextLine = (lines[i + 1] ?? '').trim();
+    if (
+      trimmed.includes('|') &&
+      nextLine.includes('|') &&
+      isTableSeparator(nextLine)
+    ) {
+      const headers = parseTableCells(trimmed);
+      const alignments = tableAlignments(nextLine);
+      const bodyRows: string[][] = [];
+      let cursor = i + 2;
+      while (cursor < lines.length) {
+        const candidate = (lines[cursor] ?? '').trim();
+        if (!candidate || !candidate.includes('|')) break;
+        bodyRows.push(parseTableCells(candidate));
+        cursor += 1;
+      }
+      nodes.push(
+        <View key={`t-${i}`} style={[ai.table, { borderColor: lineColor }]}>
+          <View
+            style={[
+              ai.tableRow,
+              ai.tableHeader,
+              { backgroundColor: codeBg, borderBottomColor: lineColor },
+            ]}
+          >
+            {headers.map((cell, col) => (
+              <Text
+                key={`th-${col}`}
+                style={[
+                  ai.tableCell,
+                  ai.tableHeaderText,
+                  {
+                    color: ink,
+                    textAlign: alignments[col] ?? 'left',
+                    flex: col === 0 ? 1.8 : 1,
+                  },
+                ]}
+              >
+                {renderInline(cell, ink, codeBg, `th-${i}-${col}`)}
+              </Text>
+            ))}
+          </View>
+          {bodyRows.map((row, rowIdx) => (
+            <View
+              key={`tr-${rowIdx}`}
+              style={[
+                ai.tableRow,
+                rowIdx > 0 && {
+                  borderTopWidth: StyleSheet.hairlineWidth,
+                  borderTopColor: lineColor,
+                },
+              ]}
+            >
+              {headers.map((_, col) => (
+                <Text
+                  key={`td-${col}`}
+                  selectable
+                  style={[
+                    ai.tableCell,
+                    {
+                      color: ink,
+                      textAlign: alignments[col] ?? 'left',
+                      flex: col === 0 ? 1.8 : 1,
+                    },
+                  ]}
+                >
+                  {renderInline(
+                    row[col] ?? '',
+                    ink,
+                    codeBg,
+                    `td-${i}-${rowIdx}-${col}`,
+                  )}
+                </Text>
+              ))}
+            </View>
+          ))}
+        </View>,
+      );
+      i = cursor - 1;
+      continue;
+    }
 
     const headingMatch = /^(#{1,3})\s+(.*)$/.exec(trimmed);
     if (headingMatch) {
@@ -132,6 +280,16 @@ function MarkdownAnswer({
         >
           {renderInline(body, ink, codeBg, `h-${i}`)}
         </Text>,
+      );
+      continue;
+    }
+
+    if (/^([-*_]){3,}$/.test(trimmed)) {
+      nodes.push(
+        <View
+          key={`hr-${i}`}
+          style={[ai.mdRule, { backgroundColor: lineColor }]}
+        />,
       );
       continue;
     }
@@ -182,15 +340,16 @@ export default function AIScreen(): ReactElement {
   const ledger = useLedger();
   const [configuration, setConfiguration] = useState<Configuration>();
   const [question, setQuestion] = useState('');
-  const [answerText, setAnswerText] = useState('');
-  const [thoughtText, setThoughtText] = useState('');
-  const [totalTokens, setTotalTokens] = useState<number>();
-  const [thoughtOpen, setThoughtOpen] = useState(false);
-  const [answerQuestion, setAnswerQuestion] = useState('');
+  const [selectedImages, setSelectedImages] = useState<ChatImage[]>([]);
+  const [turns, setTurns] = useState<ChatTurn[]>([]);
+  const [toolStatus, setToolStatus] = useState('');
   const [busy, setBusy] = useState<'question'>();
   const [status, setStatus] = useState('');
   const operation = useRef<AbortController | null>(null);
   const chunkSub = useRef<{ remove(): void } | null>(null);
+  const historyRef = useRef<GeminiContent[]>([]);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const turnCounterRef = useRef(0);
   const configured = configuration?.configured === 'yes';
 
   useFocusEffect(
@@ -219,15 +378,7 @@ export default function AIScreen(): ReactElement {
     }, []),
   );
 
-  const report = useMemo(() => {
-    if (!ledger.snapshot || ledger.error) return undefined;
-    try {
-      return spendingReport(ledger.snapshot, new Date());
-    } catch (error) {
-      if (!(error instanceof RangeError)) throw error;
-      return undefined;
-    }
-  }, [ledger.snapshot, ledger.error]);
+  const ledgerSnapshot = ledger.error ? undefined : ledger.snapshot;
 
   async function run(
     kind: NonNullable<typeof busy>,
@@ -254,82 +405,291 @@ export default function AIScreen(): ReactElement {
     }
   }
 
-  function ask(overridePrompt?: string): void {
-    const prompt = (overridePrompt ?? question).trim();
-    const model = configuration?.model;
-    if (!report || !prompt || !model) return;
-    setAnswerQuestion(prompt);
-    setAnswerText('');
-    setThoughtText('');
-    setTotalTokens(undefined);
-    setThoughtOpen(true);
+  async function pickImages(): Promise<void> {
+    if (busy) return;
+    const remaining = Math.max(0, 5 - selectedImages.length);
+    if (remaining === 0) return;
+    try {
+      const picked = await phaseZeroNative().pickChatImages(remaining);
+      if (picked.length > 0) {
+        setSelectedImages((prev) => [...prev, ...picked].slice(0, 5));
+      }
+    } catch {
+      setStatus('Could not open Photos. Try again.');
+    }
+  }
+
+  function startNewChat(): void {
+    chunkSub.current?.remove();
+    chunkSub.current = null;
+    operation.current?.abort();
+    void phaseZeroNative()
+      .cancelGeminiRequest()
+      .catch(() => undefined);
+    historyRef.current = [];
+    setTurns([]);
+    setSelectedImages([]);
     setQuestion('');
+    setToolStatus('');
+    setStatus('');
+    setBusy(undefined);
+  }
+
+  function updateTurn(
+    turnId: string,
+    updater: (turn: ChatTurn) => ChatTurn,
+  ): void {
+    setTurns((prev) =>
+      prev.map((item) => (item.id === turnId ? updater(item) : item)),
+    );
+  }
+
+  function ask(overridePrompt?: string): void {
+    const attachments = overridePrompt ? [] : selectedImages;
+    const rawPrompt = (overridePrompt ?? question).trim();
+    const prompt =
+      rawPrompt ||
+      (attachments.length > 0
+        ? 'Analyze these images. If they are receipts or transfer slips, extract the details and prepare expenses for me to confirm.'
+        : '');
+    const model = configuration?.model;
+    if (!ledgerSnapshot || !prompt || !model) return;
+
+    turnCounterRef.current += 1;
+    const turnId = `turn-${turnCounterRef.current}`;
+    const newTurn: ChatTurn = {
+      id: turnId,
+      userText: prompt,
+      ...(attachments.length > 0 ? { images: attachments } : {}),
+      thoughtText: '',
+      thoughtOpen: true,
+      answerText: '',
+      toolsUsed: [],
+      actions: [],
+    };
+    setTurns((prev) => [...prev, newTurn].slice(-maxSessionTurns));
+    setSelectedImages([]);
+    setToolStatus('');
+    setQuestion('');
+    requestAnimationFrame(() =>
+      scrollRef.current?.scrollToEnd({ animated: true }),
+    );
+
     void run('question', async (signal) => {
       const native = phaseZeroNative();
-      let streamError: Error | undefined;
-      let finishReason: string | undefined;
-      let tokens: number | undefined;
+      const today = bangkokDate(new Date());
+      const userParts: Record<string, unknown>[] = [];
+      for (const img of attachments) {
+        userParts.push({
+          inlineData: {
+            mimeType: img.mimeType,
+            data: img.data,
+          },
+        });
+      }
+      userParts.push({ text: prompt });
+
+      const contents: GeminiContent[] = trimConversation([
+        ...historyRef.current,
+        { role: 'user', parts: userParts },
+      ]);
+      const trackingCache: { current?: TrackingSnapshot } = {};
+      const queuedActions: PendingToolAction[] = [];
+      const toolsUsed: string[] = [];
       let receivedText = false;
       let accumulatedText = '';
       let accumulatedThought = '';
+      let lastTokens: number | undefined;
 
-      chunkSub.current?.remove();
-      chunkSub.current = native.addListener('geminiChunk', ({ raw }) => {
-        if (signal.aborted || streamError) return;
-        try {
-          const chunk = readGeminiStreamChunk(raw);
-          if (chunk.thoughtDelta) {
-            accumulatedThought += chunk.thoughtDelta;
-            setThoughtText(accumulatedThought);
-          }
-          if (chunk.textDelta) {
-            if (!receivedText) {
-              receivedText = true;
-              setThoughtOpen(false);
-            }
-            accumulatedText += chunk.textDelta;
-            setAnswerText(accumulatedText);
-          }
-          if (chunk.finishReason) finishReason = chunk.finishReason;
-          if (chunk.totalTokens !== undefined) {
-            tokens = chunk.totalTokens;
-            setTotalTokens(chunk.totalTokens);
-          }
-        } catch (error) {
-          streamError =
-            error instanceof Error
-              ? error
-              : new Error('Gemini returned an unreadable chunk.');
-        }
-      });
+      for (let round = 0; round < 5; round += 1) {
+        if (signal.aborted) return;
+        let streamError: Error | undefined;
+        let finishReason: string | undefined;
+        const roundCalls: { name: string; args: Record<string, unknown> }[] =
+          [];
+        const roundModelParts: Record<string, unknown>[] = [];
 
-      try {
-        await native.askGeminiStream(model, spendingRequest(prompt, report));
-      } finally {
         chunkSub.current?.remove();
-        chunkSub.current = null;
+        chunkSub.current = native.addListener('geminiChunk', ({ raw }) => {
+          if (signal.aborted || streamError) return;
+          try {
+            const chunk = readGeminiStreamChunk(raw);
+            if (chunk.thoughtDelta) {
+              accumulatedThought += chunk.thoughtDelta;
+              updateTurn(turnId, (t) => ({
+                ...t,
+                thoughtText: accumulatedThought,
+              }));
+            }
+            if (chunk.textDelta) {
+              if (!receivedText) {
+                receivedText = true;
+                updateTurn(turnId, (t) => ({ ...t, thoughtOpen: false }));
+              }
+              accumulatedText += chunk.textDelta;
+              updateTurn(turnId, (t) => ({
+                ...t,
+                answerText: accumulatedText,
+              }));
+            }
+            if (chunk.functionCalls.length > 0) {
+              roundCalls.push(...chunk.functionCalls);
+            }
+            if (chunk.modelParts.length > 0) {
+              roundModelParts.push(...chunk.modelParts);
+            }
+            if (chunk.finishReason) finishReason = chunk.finishReason;
+            if (chunk.totalTokens !== undefined) {
+              lastTokens = chunk.totalTokens;
+              updateTurn(turnId, (t) => ({
+                ...t,
+                totalTokens: chunk.totalTokens!,
+              }));
+            }
+          } catch (error) {
+            streamError =
+              error instanceof Error
+                ? error
+                : new Error('Gemini returned an unreadable chunk.');
+          }
+        });
+
+        try {
+          await native.askGeminiStream(
+            model,
+            spendingToolRequest(contents, spendyToolDeclarations, today),
+          );
+        } finally {
+          chunkSub.current?.remove();
+          chunkSub.current = null;
+        }
+
+        if (signal.aborted) return;
+        if (streamError) throw streamError;
+
+        if (roundCalls.length > 0) {
+          contents.push({ role: 'model', parts: roundModelParts });
+          const responseParts: Record<string, unknown>[] = [];
+          for (const call of roundCalls) {
+            if (!toolsUsed.includes(call.name)) toolsUsed.push(call.name);
+            updateTurn(turnId, (t) => ({ ...t, toolsUsed: [...toolsUsed] }));
+            setToolStatus(toolLabels[call.name] ?? `Running ${call.name}…`);
+            if (isWriteTool(call.name)) {
+              const built = buildPendingWriteAction(
+                call,
+                ledgerSnapshot,
+                ledger.update,
+              );
+              if (built.action) {
+                queuedActions.push(built.action);
+                updateTurn(turnId, (t) => ({
+                  ...t,
+                  actions: [...queuedActions],
+                }));
+              }
+              responseParts.push({
+                functionResponse: {
+                  name: call.name,
+                  response: built.response,
+                },
+              });
+            } else {
+              const result = await executeReadTool(
+                call,
+                ledgerSnapshot,
+                trackingCache,
+              );
+              responseParts.push({
+                functionResponse: {
+                  name: call.name,
+                  response: result,
+                },
+              });
+            }
+          }
+          setToolStatus('');
+          contents.push({ role: 'user', parts: responseParts });
+          continue;
+        }
+
+        if (accumulatedText.trim()) {
+          contents.push({
+            role: 'model',
+            parts: [{ text: accumulatedText }],
+          });
+        }
+
+        if (finishReason && finishReason !== 'STOP') {
+          throw new Error(
+            finishReason === 'MAX_TOKENS'
+              ? 'Gemini reached the response length limit. Try a narrower question.'
+              : 'Gemini ended the response early. Try different wording.',
+          );
+        }
+        break;
       }
 
-      if (signal.aborted) return;
-      if (streamError) throw streamError;
-      if (finishReason && finishReason !== 'STOP') {
-        throw new Error(
-          finishReason === 'MAX_TOKENS'
-            ? 'Gemini reached the response length limit. Try a narrower question.'
-            : 'Gemini ended the response early. Try different wording.',
-        );
-      }
-      if (!accumulatedText.trim()) {
+      if (!accumulatedText.trim() && queuedActions.length === 0) {
         throw new Error('Gemini did not return a usable text answer.');
       }
-      if (tokens !== undefined) setTotalTokens(tokens);
-      setThoughtOpen(false);
+      historyRef.current = trimConversation(contents);
+      updateTurn(turnId, (t) => ({
+        ...t,
+        thoughtOpen: false,
+        ...(lastTokens !== undefined ? { totalTokens: lastTokens } : {}),
+      }));
+      setToolStatus('');
     });
+  }
+
+  async function confirmAction(
+    turnId: string,
+    actionId: string,
+  ): Promise<void> {
+    const turn = turns.find((item) => item.id === turnId);
+    const target = turn?.actions.find((a) => a.id === actionId);
+    if (!target || target.status !== 'pending') return;
+    updateTurn(turnId, (t) => ({
+      ...t,
+      actions: t.actions.map((item) =>
+        item.id === actionId ? { ...item, status: 'saving' } : item,
+      ),
+    }));
+    try {
+      await target.execute();
+      updateTurn(turnId, (t) => ({
+        ...t,
+        actions: t.actions.map((item) =>
+          item.id === actionId ? { ...item, status: 'saved' } : item,
+        ),
+      }));
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Could not save this action.';
+      updateTurn(turnId, (t) => ({
+        ...t,
+        actions: t.actions.map((item) =>
+          item.id === actionId
+            ? { ...item, status: 'failed', error: message }
+            : item,
+        ),
+      }));
+    }
+  }
+
+  function cancelAction(turnId: string, actionId: string): void {
+    updateTurn(turnId, (t) => ({
+      ...t,
+      actions: t.actions.map((item) =>
+        item.id === actionId ? { ...item, status: 'cancelled' } : item,
+      ),
+    }));
   }
 
   function stop(): void {
     chunkSub.current?.remove();
     chunkSub.current = null;
+    setToolStatus('');
     operation.current?.abort();
     void phaseZeroNative()
       .cancelGeminiRequest()
@@ -339,7 +699,11 @@ export default function AIScreen(): ReactElement {
 
   const liveRequest = busy === 'question';
   const canSend = Boolean(
-    !busy && configured && configuration?.model && question.trim() && report,
+    !busy &&
+    configured &&
+    configuration?.model &&
+    (question.trim() || selectedImages.length > 0) &&
+    ledgerSnapshot,
   );
 
   const bg = dark ? '#141414' : color.canvas;
@@ -347,6 +711,14 @@ export default function AIScreen(): ReactElement {
   return (
     <>
       <Stack.Toolbar placement="right">
+        <Stack.Toolbar.Button
+          icon="square.and.pencil"
+          accessibilityLabel="New chat"
+          hidden={turns.length === 0}
+          onPress={startNewChat}
+        >
+          New chat
+        </Stack.Toolbar.Button>
         <Stack.Toolbar.Button
           icon="gearshape"
           accessibilityLabel="Gemini settings"
@@ -370,6 +742,7 @@ export default function AIScreen(): ReactElement {
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
           <ScrollView
+            ref={scrollRef}
             style={ai.root}
             contentInsetAdjustmentBehavior="automatic"
             keyboardShouldPersistTaps="handled"
@@ -406,182 +779,356 @@ export default function AIScreen(): ReactElement {
               </Panel>
             )}
 
-            {ledger.snapshot && !ledger.error && !report && (
-              <Notice>
-                The totals exceed the supported range for this report.
-              </Notice>
+            {configured && turns.length === 0 && !busy && ledgerSnapshot && (
+              <View style={ai.emptyState}>
+                <Panel style={ai.heroCard}>
+                  <View
+                    style={[
+                      ai.heroIcon,
+                      { backgroundColor: dark ? '#2C2C2E' : '#F2F2F7' },
+                    ]}
+                  >
+                    <SymbolView
+                      name="sparkles"
+                      size={20}
+                      weight="semibold"
+                      tintColor={color.ink}
+                    />
+                  </View>
+                  <Text style={[ai.heroTitle, { color: color.ink }]}>
+                    Spending Assistant
+                  </Text>
+                  <Text style={[ai.heroBody, { color: color.muted }]}>
+                    Ask in Thai or English about your monthly totals and
+                    category trends.
+                  </Text>
+                </Panel>
+
+                <Panel style={ai.starterList}>
+                  {suggestions.map((item, index) => (
+                    <Pressable
+                      key={item.label}
+                      accessibilityRole="button"
+                      onPress={() => ask(item.prompt)}
+                      style={({ pressed }) => [
+                        ai.starterRow,
+                        index > 0 && {
+                          borderTopWidth: StyleSheet.hairlineWidth,
+                          borderTopColor: color.line,
+                        },
+                        { opacity: pressed ? 0.6 : 1 },
+                      ]}
+                    >
+                      <View
+                        accessibilityElementsHidden
+                        importantForAccessibility="no-hide-descendants"
+                        style={[
+                          ai.starterIcon,
+                          { backgroundColor: dark ? '#2C2C2E' : '#F2F2F7' },
+                        ]}
+                      >
+                        <SymbolView
+                          name={item.symbol}
+                          size={15}
+                          weight="medium"
+                          tintColor={color.ink}
+                        />
+                      </View>
+                      <View style={ai.starterText}>
+                        <Text style={[ai.starterTitle, { color: color.ink }]}>
+                          {item.label}
+                        </Text>
+                        <Text style={[ai.caption, { color: color.muted }]}>
+                          {item.subtitle}
+                        </Text>
+                      </View>
+                      <SymbolView
+                        name="arrow.up.right"
+                        size={13}
+                        weight="semibold"
+                        tintColor={color.muted}
+                      />
+                    </Pressable>
+                  ))}
+                </Panel>
+              </View>
             )}
 
             {configured &&
-              !answerQuestion &&
-              !answerText &&
-              !busy &&
-              report && (
-                <View style={ai.emptyState}>
-                  <Panel style={ai.heroCard}>
+              turns.map((turn, turnIndex) => {
+                const isLatest = turnIndex === turns.length - 1;
+                const isStreamingTurn = isLatest && liveRequest;
+                return (
+                  <View key={turn.id} style={ai.thread}>
                     <View
-                      style={[
-                        ai.heroIcon,
-                        { backgroundColor: dark ? '#2C2C2E' : '#F2F2F7' },
-                      ]}
+                      style={[ai.userBubble, { backgroundColor: color.ink }]}
                     >
-                      <SymbolView
-                        name="sparkles"
-                        size={20}
-                        weight="semibold"
-                        tintColor={color.ink}
-                      />
-                    </View>
-                    <Text style={[ai.heroTitle, { color: color.ink }]}>
-                      Spending Assistant
-                    </Text>
-                    <Text style={[ai.heroBody, { color: color.muted }]}>
-                      Ask in Thai or English about your monthly totals and
-                      category trends.
-                    </Text>
-                  </Panel>
-
-                  <Panel style={ai.starterList}>
-                    {suggestions.map((item, index) => (
-                      <Pressable
-                        key={item.label}
-                        accessibilityRole="button"
-                        onPress={() => ask(item.prompt)}
-                        style={({ pressed }) => [
-                          ai.starterRow,
-                          index > 0 && {
-                            borderTopWidth: StyleSheet.hairlineWidth,
-                            borderTopColor: color.line,
-                          },
-                          { opacity: pressed ? 0.6 : 1 },
-                        ]}
-                      >
-                        <View
-                          accessibilityElementsHidden
-                          importantForAccessibility="no-hide-descendants"
-                          style={[
-                            ai.starterIcon,
-                            { backgroundColor: dark ? '#2C2C2E' : '#F2F2F7' },
-                          ]}
-                        >
-                          <SymbolView
-                            name={item.symbol}
-                            size={15}
-                            weight="medium"
-                            tintColor={color.ink}
-                          />
+                      {turn.images && turn.images.length > 0 && (
+                        <View style={ai.bubbleImages}>
+                          {turn.images.map((img, idx) => (
+                            <Image
+                              key={idx}
+                              source={{
+                                uri: `data:${img.mimeType};base64,${img.data}`,
+                              }}
+                              style={
+                                turn.images!.length === 1
+                                  ? ai.bubbleImage
+                                  : ai.bubbleImageSmall
+                              }
+                              resizeMode="cover"
+                            />
+                          ))}
                         </View>
-                        <View style={ai.starterText}>
-                          <Text style={[ai.starterTitle, { color: color.ink }]}>
-                            {item.label}
-                          </Text>
-                          <Text style={[ai.caption, { color: color.muted }]}>
-                            {item.subtitle}
-                          </Text>
-                        </View>
-                        <SymbolView
-                          name="arrow.up.right"
-                          size={13}
-                          weight="semibold"
-                          tintColor={color.muted}
-                        />
-                      </Pressable>
-                    ))}
-                  </Panel>
-                </View>
-              )}
-
-            {configured && (answerQuestion || answerText || thoughtText) && (
-              <View style={ai.thread}>
-                {answerQuestion ? (
-                  <View style={[ai.userBubble, { backgroundColor: color.ink }]}>
-                    <Text style={[ai.userBubbleText, { color: color.panel }]}>
-                      {answerQuestion}
-                    </Text>
-                  </View>
-                ) : null}
-
-                {(thoughtText || (liveRequest && !answerText)) && (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityState={{ expanded: thoughtOpen }}
-                    onPress={() => setThoughtOpen((open) => !open)}
-                    style={({ pressed }) => [
-                      ai.thoughtCard,
-                      {
-                        backgroundColor: color.panel,
-                        opacity: pressed ? 0.72 : 1,
-                      },
-                    ]}
-                  >
-                    <View style={ai.thoughtHeader}>
-                      {liveRequest && !answerText ? (
-                        <ActivityIndicator size="small" color={color.muted} />
-                      ) : (
-                        <SymbolView
-                          name="brain"
-                          size={14}
-                          weight="medium"
-                          tintColor={color.muted}
-                        />
                       )}
-                      <Text style={[ai.thoughtTitle, { color: color.muted }]}>
-                        {liveRequest && !answerText
-                          ? 'Thinking…'
-                          : 'Thought process'}
-                      </Text>
-                      {thoughtText ? (
-                        <SymbolView
-                          name={thoughtOpen ? 'chevron.up' : 'chevron.down'}
-                          size={12}
-                          weight="semibold"
-                          tintColor={color.muted}
-                        />
+                      {turn.userText ? (
+                        <Text
+                          style={[ai.userBubbleText, { color: color.panel }]}
+                        >
+                          {turn.userText}
+                        </Text>
                       ) : null}
                     </View>
-                    {thoughtOpen && thoughtText ? (
-                      <Text
-                        selectable
-                        style={[ai.thoughtBody, { color: color.muted }]}
-                      >
-                        {thoughtText}
-                      </Text>
-                    ) : null}
-                  </Pressable>
-                )}
 
-                {answerText ? (
-                  <Panel style={ai.card}>
-                    <View style={ai.answerHeader}>
-                      <SymbolView
-                        name="sparkles"
-                        size={15}
-                        weight="semibold"
-                        tintColor={color.ink}
-                      />
-                      <Text style={[ai.caption, { color: color.muted }]}>
-                        Gemini
-                        {configuration?.model
-                          ? ` · ${configuration.model}`
-                          : ''}
-                        {report ? ` · ${report.asOf} (ICT)` : ''}
-                      </Text>
-                    </View>
-                    <MarkdownAnswer
-                      text={answerText}
-                      ink={color.ink}
-                      muted={color.muted}
-                      codeBg={dark ? '#2C2C2E' : '#F2F2F7'}
-                    />
-                    {totalTokens !== undefined && (
-                      <Text style={[ai.smallMoney, { color: color.muted }]}>
-                        {totalTokens.toLocaleString()} tokens
-                      </Text>
+                    {(turn.thoughtText ||
+                      (isStreamingTurn &&
+                        (toolStatus || !turn.answerText))) && (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityState={{ expanded: turn.thoughtOpen }}
+                        onPress={() =>
+                          updateTurn(turn.id, (t) => ({
+                            ...t,
+                            thoughtOpen: !t.thoughtOpen,
+                          }))
+                        }
+                        style={({ pressed }) => [
+                          ai.thoughtCard,
+                          {
+                            backgroundColor: color.panel,
+                            opacity: pressed ? 0.72 : 1,
+                          },
+                        ]}
+                      >
+                        <View style={ai.thoughtHeader}>
+                          {isStreamingTurn && !turn.answerText ? (
+                            <ActivityIndicator
+                              size="small"
+                              color={color.muted}
+                            />
+                          ) : (
+                            <SymbolView
+                              name="brain"
+                              size={14}
+                              weight="medium"
+                              tintColor={color.muted}
+                            />
+                          )}
+                          <Text
+                            style={[ai.thoughtTitle, { color: color.muted }]}
+                          >
+                            {isStreamingTurn && toolStatus
+                              ? toolStatus
+                              : isStreamingTurn && !turn.answerText
+                                ? 'Thinking…'
+                                : 'Thought process'}
+                          </Text>
+                          {turn.thoughtText ? (
+                            <SymbolView
+                              name={
+                                turn.thoughtOpen ? 'chevron.up' : 'chevron.down'
+                              }
+                              size={12}
+                              weight="semibold"
+                              tintColor={color.muted}
+                            />
+                          ) : null}
+                        </View>
+                        {turn.thoughtOpen && turn.thoughtText ? (
+                          <MarkdownAnswer
+                            text={turn.thoughtText}
+                            ink={color.muted}
+                            muted={color.muted}
+                            codeBg={dark ? '#2C2C2E' : '#F2F2F7'}
+                            lineColor={color.line}
+                          />
+                        ) : null}
+                      </Pressable>
                     )}
-                  </Panel>
-                ) : null}
-              </View>
-            )}
+
+                    {turn.toolsUsed.length > 0 && (
+                      <View style={ai.toolsUsedRow}>
+                        {turn.toolsUsed.map((name) => (
+                          <View
+                            key={name}
+                            style={[
+                              ai.toolChip,
+                              { backgroundColor: dark ? '#2C2C2E' : '#E8E9ED' },
+                            ]}
+                          >
+                            <Text
+                              style={[ai.toolChipText, { color: color.muted }]}
+                            >
+                              {name}
+                            </Text>
+                          </View>
+                        ))}
+                      </View>
+                    )}
+
+                    {turn.answerText ? (
+                      <View style={ai.answerBlock}>
+                        <View style={ai.answerHeader}>
+                          <SymbolView
+                            name="sparkles"
+                            size={15}
+                            weight="semibold"
+                            tintColor={color.ink}
+                          />
+                          <Text style={[ai.caption, { color: color.muted }]}>
+                            Gemini
+                            {configuration?.model
+                              ? ` · ${configuration.model}`
+                              : ''}
+                          </Text>
+                        </View>
+                        <MarkdownAnswer
+                          text={turn.answerText}
+                          ink={color.ink}
+                          muted={color.muted}
+                          codeBg={dark ? '#2C2C2E' : '#E8E9ED'}
+                          lineColor={color.line}
+                        />
+                        {turn.totalTokens !== undefined && (
+                          <Text style={[ai.smallMoney, { color: color.muted }]}>
+                            {turn.totalTokens.toLocaleString()} tokens
+                          </Text>
+                        )}
+                      </View>
+                    ) : null}
+
+                    {turn.actions.map((action) => (
+                      <Panel key={action.id} style={ai.actionCard}>
+                        <View style={ai.actionHeader}>
+                          <Text style={[ai.actionTitle, { color: color.ink }]}>
+                            {action.title}
+                          </Text>
+                          <View
+                            style={[
+                              ai.actionBadge,
+                              {
+                                backgroundColor:
+                                  action.status === 'saved'
+                                    ? dark
+                                      ? '#1A332A'
+                                      : '#E8F6F0'
+                                    : action.status === 'failed'
+                                      ? dark
+                                        ? '#3B1E22'
+                                        : '#FDECEE'
+                                      : dark
+                                        ? '#2C2C2E'
+                                        : '#F2F2F7',
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                ai.actionBadgeText,
+                                {
+                                  color:
+                                    action.status === 'saved'
+                                      ? color.positive
+                                      : action.status === 'failed'
+                                        ? color.spend
+                                        : color.muted,
+                                },
+                              ]}
+                            >
+                              {action.status === 'pending'
+                                ? 'Confirm'
+                                : action.status === 'saving'
+                                  ? 'Saving…'
+                                  : action.status === 'saved'
+                                    ? 'Saved'
+                                    : action.status === 'cancelled'
+                                      ? 'Cancelled'
+                                      : 'Failed'}
+                            </Text>
+                          </View>
+                        </View>
+                        <View style={ai.actionDetails}>
+                          {action.details.map((row) => (
+                            <View key={row.label} style={ai.actionRow}>
+                              <Text
+                                style={[ai.caption, { color: color.muted }]}
+                              >
+                                {row.label}
+                              </Text>
+                              <Text
+                                style={[ai.actionValue, { color: color.ink }]}
+                              >
+                                {row.value}
+                              </Text>
+                            </View>
+                          ))}
+                        </View>
+                        {action.error ? (
+                          <Text style={[ai.caption, { color: color.spend }]}>
+                            {action.error}
+                          </Text>
+                        ) : null}
+                        {action.status === 'pending' && (
+                          <View style={ai.actionButtons}>
+                            <Pressable
+                              accessibilityRole="button"
+                              onPress={() =>
+                                void confirmAction(turn.id, action.id)
+                              }
+                              style={({ pressed }) => [
+                                ai.actionPill,
+                                {
+                                  backgroundColor: color.ink,
+                                  opacity: pressed ? 0.65 : 1,
+                                },
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  ai.actionPillText,
+                                  { color: color.panel },
+                                ]}
+                              >
+                                Confirm & Save
+                              </Text>
+                            </Pressable>
+                            <Pressable
+                              accessibilityRole="button"
+                              onPress={() => cancelAction(turn.id, action.id)}
+                              style={({ pressed }) => [
+                                ai.actionPill,
+                                {
+                                  backgroundColor: dark ? '#2C2C2E' : '#F2F2F7',
+                                  opacity: pressed ? 0.65 : 1,
+                                },
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  ai.actionPillText,
+                                  { color: color.muted },
+                                ]}
+                              >
+                                Cancel
+                              </Text>
+                            </Pressable>
+                          </View>
+                        )}
+                      </Panel>
+                    ))}
+                  </View>
+                );
+              })}
 
             {status ? (
               <Text
@@ -593,14 +1140,14 @@ export default function AIScreen(): ReactElement {
             ) : null}
           </ScrollView>
 
-          {report && (
+          {ledgerSnapshot && (
             <View
               style={[
                 ai.composerArea,
                 { backgroundColor: bg, borderTopColor: color.line },
               ]}
             >
-              {answerText && !liveRequest && (
+              {turns.length > 0 && !liveRequest && (
                 <ScrollView
                   horizontal
                   showsHorizontalScrollIndicator={false}
@@ -629,10 +1176,75 @@ export default function AIScreen(): ReactElement {
                 </ScrollView>
               )}
 
+              {selectedImages.length > 0 && (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={ai.previewRow}
+                  keyboardShouldPersistTaps="handled"
+                >
+                  {selectedImages.map((img, idx) => (
+                    <View key={idx} style={ai.previewWrap}>
+                      <Image
+                        source={{
+                          uri: `data:${img.mimeType};base64,${img.data}`,
+                        }}
+                        style={ai.previewImage}
+                        resizeMode="cover"
+                      />
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Remove image ${idx + 1}`}
+                        onPress={() =>
+                          setSelectedImages((prev) =>
+                            prev.filter((_, i) => i !== idx),
+                          )
+                        }
+                        style={[
+                          ai.previewClose,
+                          { backgroundColor: color.ink },
+                        ]}
+                      >
+                        <SymbolView
+                          name="xmark"
+                          size={10}
+                          weight="bold"
+                          tintColor={color.panel}
+                        />
+                      </Pressable>
+                    </View>
+                  ))}
+                </ScrollView>
+              )}
+
               <View style={[ai.composer, { backgroundColor: color.panel }]}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Attach images"
+                  disabled={!!busy || selectedImages.length >= 5}
+                  onPress={() => void pickImages()}
+                  style={({ pressed }) => [
+                    ai.attachButton,
+                    {
+                      opacity:
+                        pressed || busy || selectedImages.length >= 5 ? 0.5 : 1,
+                    },
+                  ]}
+                >
+                  <SymbolView
+                    name="photo.on.rectangle"
+                    size={18}
+                    weight="medium"
+                    tintColor={color.muted}
+                  />
+                </Pressable>
                 <TextInput
                   accessibilityLabel="Spending question"
-                  placeholder="Ask about your spending in ฿…"
+                  placeholder={
+                    selectedImages.length > 0
+                      ? 'Ask about these images…'
+                      : 'Ask about your spending in ฿…'
+                  }
                   placeholderTextColor={color.muted}
                   multiline
                   value={question}
@@ -725,6 +1337,43 @@ const ai = StyleSheet.create({
     borderCurve: 'continuous',
     paddingHorizontal: 15,
     paddingVertical: 11,
+    gap: 8,
+  },
+  bubbleImages: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  bubbleImage: {
+    width: 190,
+    height: 190,
+    borderRadius: 12,
+  },
+  bubbleImageSmall: {
+    width: 96,
+    height: 96,
+    borderRadius: 10,
+  },
+  previewRow: { gap: 10, paddingTop: 6, paddingRight: 6 },
+  previewWrap: {
+    position: 'relative',
+  },
+  previewImage: {
+    width: 64,
+    height: 64,
+    borderRadius: 12,
+  },
+  previewClose: {
+    position: 'absolute',
+    top: -6,
+    right: -6,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  attachButton: {
+    width: 34,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   userBubbleText: { fontSize: 15, lineHeight: 21 },
   emptyState: { gap: 14 },
@@ -774,9 +1423,43 @@ const ai = StyleSheet.create({
     minWidth: 18,
   },
   mdFlex: { flex: 1 },
+  mdRule: {
+    height: StyleSheet.hairlineWidth,
+    width: '100%',
+    marginVertical: 4,
+  },
+  answerBlock: {
+    paddingHorizontal: 2,
+    paddingVertical: 4,
+    gap: 10,
+  },
   inlineCode: {
     fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
     fontSize: 13,
+  },
+  table: {
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+    marginVertical: 2,
+  },
+  tableRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    gap: 8,
+  },
+  tableHeader: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  tableCell: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontVariant: ['tabular-nums'],
+  },
+  tableHeaderText: {
+    fontWeight: '600',
   },
   thoughtCard: {
     borderRadius: 18,
@@ -791,8 +1474,44 @@ const ai = StyleSheet.create({
     gap: 8,
   },
   thoughtTitle: { flex: 1, fontSize: 13, fontWeight: '600' },
-  thoughtBody: { fontSize: 13, lineHeight: 19 },
+  toolsUsedRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  toolChip: {
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  toolChipText: {
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    fontSize: 11,
+  },
   answerHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  actionCard: { borderRadius: 22, padding: 15, gap: 10 },
+  actionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  actionTitle: { fontSize: 15, fontWeight: '600' },
+  actionBadge: { borderRadius: 10, paddingHorizontal: 9, paddingVertical: 3 },
+  actionBadgeText: { fontSize: 12, fontWeight: '600' },
+  actionDetails: { gap: 5 },
+  actionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  actionValue: { fontSize: 13, fontWeight: '500', flexShrink: 1 },
+  actionButtons: { flexDirection: 'row', gap: 8, paddingTop: 2 },
+  actionPill: {
+    flex: 1,
+    minHeight: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  actionPillText: { fontSize: 13, fontWeight: '600' },
   answerText: { fontSize: 15, lineHeight: 23 },
   status: { fontSize: 13, paddingHorizontal: 4 },
   composerArea: {
