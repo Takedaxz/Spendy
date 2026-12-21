@@ -261,6 +261,7 @@ export function Row({
   separated = false,
   tone,
   mark,
+  leading,
 }: {
   title: string;
   subtitle?: string;
@@ -270,30 +271,40 @@ export function Row({
   separated?: boolean;
   tone?: 'positive' | 'spend' | undefined;
   mark?: string | undefined;
+  leading?: ReactNode;
 }): ReactElement {
   const color = usePalette();
   const router = useRouter();
   const body = (
     <>
-      {mark && (
+      {leading ? (
         <View
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
-          style={[
-            styles.rowMark,
-            { backgroundColor: (tone ? color[tone] : color.accent) + '16' },
-          ]}
         >
-          <Text
-            style={{
-              color: tone ? color[tone] : color.accent,
-              fontSize: 17,
-              fontWeight: '700',
-            }}
-          >
-            {mark}
-          </Text>
+          {leading}
         </View>
+      ) : (
+        mark && (
+          <View
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            style={[
+              styles.rowMark,
+              { backgroundColor: (tone ? color[tone] : color.accent) + '16' },
+            ]}
+          >
+            <Text
+              style={{
+                color: tone ? color[tone] : color.accent,
+                fontSize: 17,
+                fontWeight: '700',
+              }}
+            >
+              {mark}
+            </Text>
+          </View>
+        )
       )}
       <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
         <Text style={{ color: color.ink, fontSize: 17, fontWeight: '600' }}>
