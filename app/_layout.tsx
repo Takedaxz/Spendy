@@ -4,15 +4,22 @@ import {
   DefaultTheme,
   ThemeProvider,
 } from 'expo-router/react-navigation';
-import type { ReactElement } from 'react';
-import { useColorScheme } from 'react-native';
+import { useEffect, type ReactElement } from 'react';
+import { Appearance, useColorScheme } from 'react-native';
+import { phaseZeroNative } from '../src/services/phase-zero/native';
 import {
   AppLockProvider,
   useAppLock,
   useRevealAppContent,
 } from '../src/ui/app-lock';
+import { usePalette } from '../src/ui/spendy';
 
 export default function Layout(): ReactElement {
+  useEffect(() => {
+    const preference = phaseZeroNative().getAppearancePreference();
+    if (preference) Appearance.setColorScheme(preference);
+  }, []);
+
   return (
     <AppLockProvider>
       <ProtectedLayout />
@@ -22,11 +29,25 @@ export default function Layout(): ReactElement {
 
 function ProtectedLayout(): ReactElement {
   const dark = useColorScheme() === 'dark';
+  const palette = usePalette();
+  const theme = dark ? DarkTheme : DefaultTheme;
   const { state } = useAppLock();
   const unlocked = state?.unlocked === 1;
   useRevealAppContent(unlocked ? state.revision : undefined);
   return (
-    <ThemeProvider value={dark ? DarkTheme : DefaultTheme}>
+    <ThemeProvider
+      value={{
+        ...theme,
+        colors: {
+          ...theme.colors,
+          primary: palette.accent,
+          background: palette.canvas,
+          card: palette.panel,
+          text: palette.ink,
+          border: palette.line,
+        },
+      }}
+    >
       <Stack screenOptions={{ headerBackButtonDisplayMode: 'minimal' }}>
         <Stack.Protected guard={!unlocked}>
           <Stack.Screen

@@ -40,7 +40,12 @@ final class InteractivePrivacy: NSObject {
     }
 
     var state: [String: Int] {
-        ["revision": revision, "unlocked": policy.unlocked ? 1 : 0, "timeout": policy.timeout]
+        [
+            "revision": revision,
+            "unlocked": policy.unlocked ? 1 : 0,
+            "timeout": policy.timeout,
+            "autoAuthenticate": active && policy.canAutomaticallyAuthenticate ? 1 : 0,
+        ]
     }
 
     private func publish() {
@@ -62,12 +67,17 @@ final class InteractivePrivacy: NSObject {
     func lockNow() throws {
         try requireAccess()
         coverWindows()
-        policy.lock()
+        policy.lockManually()
         publish()
     }
 
-    func authenticate() async -> String {
-        guard active, !policy.unlocked, auth == nil else { return "unavailable" }
+    func authenticate(automatically: Bool) async -> String {
+        guard active, !policy.unlocked, auth == nil else {
+            return automatically ? "skipped" : "unavailable"
+        }
+        if automatically && !policy.canAutomaticallyAuthenticate { return "skipped" }
+        policy.markAuthenticationRequested()
+        publish()
         let context = LAContext()
         context.touchIDAuthenticationAllowableReuseDuration = 0
         var failure: NSError?

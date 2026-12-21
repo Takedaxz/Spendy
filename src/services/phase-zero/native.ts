@@ -4,12 +4,19 @@ export type AppLockState = Readonly<{
   revision: number;
   unlocked: 0 | 1;
   timeout: number;
+  autoAuthenticate: 0 | 1;
 }>;
 
+export type AppAppearance = 'light' | 'dark';
+
 type PhaseZeroModule = {
+  getAppearancePreference(): AppAppearance | null;
+  setAppearancePreference(appearance: AppAppearance): void;
   getAppLockState(): Promise<AppLockState>;
-  authenticateApp(): Promise<
-    'success' | 'cancelled' | 'passcodeRequired' | 'unavailable'
+  authenticateApp(
+    automatically: boolean,
+  ): Promise<
+    'success' | 'cancelled' | 'passcodeRequired' | 'unavailable' | 'skipped'
   >;
   revealAppContent(revision: number): Promise<void>;
   setAppLockTimeout(seconds: number): Promise<void>;

@@ -7,6 +7,11 @@ struct AppLockPolicy {
     private(set) var timeout: Int
     private(set) var unlocked = false
     private var backgroundSince: ContinuousClock.Instant?
+    private var authenticationRequested = false
+
+    var canAutomaticallyAuthenticate: Bool {
+        !unlocked && !authenticationRequested
+    }
 
     init(timeout: Int?) {
         self.timeout = timeout.flatMap { Self.choices.contains($0) ? $0 : nil } ?? Self.defaultTimeout
@@ -23,12 +28,22 @@ struct AppLockPolicy {
         backgroundSince = nil
     }
 
-    mutating func lock() {
+    mutating func markAuthenticationRequested() {
+        authenticationRequested = true
+    }
+
+    mutating func lockManually() {
+        lock()
+        markAuthenticationRequested()
+    }
+
+    private mutating func lock() {
         unlocked = false
         backgroundSince = nil
     }
 
     mutating func enterBackground(at instant: ContinuousClock.Instant) {
+        authenticationRequested = false
         guard unlocked else { return }
         if timeout == 0 {
             lock()

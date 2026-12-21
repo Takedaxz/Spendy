@@ -100,3 +100,21 @@ export function monthSummary(
     ),
   );
 }
+
+export function sixMonthTrend(
+  snapshot: LedgerSnapshot,
+  instant: Date,
+  endingOffset: number,
+): readonly {
+  month: string;
+  offset: number;
+  incomeMinor: number;
+  spendingMinor: number;
+}[] {
+  return Array.from({ length: 6 }, (_, index) => {
+    const offset = endingOffset - 5 + index;
+    const month = reportingMonth(instant, offset);
+    const { incomeMinor, spendingMinor } = monthSummary(snapshot, month);
+    return { month, offset, incomeMinor, spendingMinor };
+  });
+}

@@ -10,9 +10,15 @@ import {
 import {
   Alert,
   Button,
+  FlatList,
+  Keyboard,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -27,7 +33,7 @@ import {
   type LedgerSnapshot,
   type ManualCommand,
 } from '../db/manual-ledger';
-import { formatSatang } from '../domain/money';
+import { formatSatang, parseBaht } from '../domain/money';
 import { bangkokDate } from '../domain/reporting-date';
 import { filterActivity } from '../services/ledger-views';
 import {
@@ -35,7 +41,7 @@ import {
   newManualCommandID,
   submitManualCommand,
 } from '../services/manual-ledger';
-import { Action, usePalette } from './spendy';
+import { Action, Heading, Notice, Panel, Row, usePalette } from './spendy';
 
 const modes = [
   { id: 'expense', label: 'Expense' },
@@ -48,6 +54,19 @@ const modes = [
   { id: 'category', label: 'New category' },
   { id: 'reconcile', label: 'Reconcile' },
 ] as const;
+const transactionModes = modes.slice(0, 5);
+const dateDisplay = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+  timeZone: 'UTC',
+});
+
+type GroupedField = {
+  mark: string;
+  line?: string;
+  badge?: string;
+};
 
 const entryLabels = {
   expense: 'Expense',
@@ -63,6 +82,7 @@ const entryLabels = {
 type Mode = (typeof modes)[number]['id'];
 type Entry = LedgerSnapshot['entries'][number];
 type Option = { id: string; label: string };
+type SplitDraft = ExpenseSplit & { rowId: number };
 type Palette = {
   background: string;
   surface: string;
@@ -82,14 +102,21 @@ function Options({
   selected,
   onSelect,
   colors,
+  segmented = false,
 }: {
   options: readonly Option[];
   selected: string;
   onSelect: (id: string) => void;
   colors: Palette;
+  segmented?: boolean;
 }): ReactElement {
   return (
-    <View style={styles.options}>
+    <View
+      style={[
+        styles.options,
+        segmented && [styles.segmented, { backgroundColor: colors.surface }],
+      ]}
+    >
       {options.map(({ id, label }) => (
         <Pressable
           key={id}
@@ -98,18 +125,43 @@ function Options({
           onPress={() => onSelect(id)}
           style={[
             styles.option,
+            segmented && styles.segment,
             {
               backgroundColor: id === selected ? colors.accent : colors.surface,
             },
           ]}
         >
           <Text
-            style={{ color: id === selected ? colors.onAccent : colors.ink }}
+            style={{
+              color: id === selected ? colors.onAccent : colors.ink,
+              textAlign: 'center',
+              fontSize: segmented ? 13 : undefined,
+            }}
           >
             {label}
           </Text>
         </Pressable>
       ))}
+    </View>
+  );
+}
+
+function FieldMark({
+  mark,
+  colors,
+}: {
+  mark: string;
+  colors: Palette;
+}): ReactElement {
+  return (
+    <View
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={[styles.fieldMark, { backgroundColor: colors.ink + '0C' }]}
+    >
+      <Text style={{ color: colors.ink, fontSize: 15, fontWeight: '600' }}>
+        {mark}
+      </Text>
     </View>
   );
 }
@@ -120,30 +172,230 @@ function Field({
   change,
   colors,
   numeric,
+  grouped,
+  placeholder,
+  display,
 }: {
   label: string;
   value: string;
   change: (value: string) => void;
   colors: Palette;
   numeric?: boolean;
+  grouped?: GroupedField | undefined;
+  placeholder?: string | undefined;
+  display?: string | undefined;
 }): ReactElement {
+  const [focused, setFocused] = useState(false);
   return (
-    <View style={styles.field}>
-      <Text style={{ color: colors.muted }}>{label}</Text>
-      <TextInput
-        accessibilityLabel={label}
-        keyboardType={numeric ? 'decimal-pad' : 'default'}
-        value={value}
-        onChangeText={change}
-        style={[
-          styles.input,
-          { backgroundColor: colors.surface, color: colors.ink },
-        ]}
-      />
+    <View
+      style={
+        grouped
+          ? [
+              styles.groupRow,
+              grouped.line && {
+                borderTopWidth: StyleSheet.hairlineWidth,
+                borderTopColor: grouped.line,
+              },
+            ]
+          : styles.field
+      }
+    >
+      {grouped && <FieldMark mark={grouped.mark} colors={colors} />}
+      <View style={grouped ? styles.groupFieldBody : styles.field}>
+        <Text
+          style={{ color: colors.muted, fontSize: grouped ? 13 : undefined }}
+        >
+          {label}
+        </Text>
+        <TextInput
+          accessibilityLabel={label}
+          keyboardType={numeric ? 'decimal-pad' : 'default'}
+          value={!focused && display ? display : value}
+          onChangeText={change}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          placeholder={placeholder}
+          placeholderTextColor={colors.muted}
+          style={[
+            grouped ? styles.groupInput : styles.input,
+            {
+              backgroundColor: grouped ? 'transparent' : colors.surface,
+              color: colors.ink,
+            },
+          ]}
+        />
+      </View>
+      {grouped?.badge && (
+        <Text
+          style={[
+            styles.fieldBadge,
+            { backgroundColor: colors.ink + '0C', color: colors.ink },
+          ]}
+        >
+          {grouped.badge}
+        </Text>
+      )}
     </View>
   );
 }
 
+function ChoiceField({
+  label,
+  options,
+  selected,
+  onSelect,
+  colors,
+  hint,
+  grouped,
+}: {
+  label: string;
+  options: readonly Option[];
+  selected: string;
+  onSelect: (id: string) => void;
+  colors: Palette;
+  hint?: string;
+  grouped?: GroupedField | undefined;
+}): ReactElement {
+  const [expanded, setExpanded] = useState(false);
+  const [query, setQuery] = useState('');
+  const chosen = options.find(({ id }) => id === selected);
+  const visible = options.filter((option) =>
+    option.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
+  );
+
+  function close(): void {
+    setExpanded(false);
+    setQuery('');
+  }
+
+  return (
+    <View style={grouped ? undefined : styles.field}>
+      {!grouped && <Text style={{ color: colors.muted }}>{label}</Text>}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${label}, ${chosen?.label ?? 'choose an option'}`}
+        accessibilityState={{ expanded, disabled: options.length === 0 }}
+        disabled={options.length === 0}
+        onPress={() => (expanded ? close() : setExpanded(true))}
+        style={({ pressed }) => [
+          grouped ? styles.groupRow : styles.choice,
+          grouped?.line && {
+            borderTopWidth: StyleSheet.hairlineWidth,
+            borderTopColor: grouped.line,
+          },
+          {
+            backgroundColor: grouped ? 'transparent' : colors.surface,
+            opacity: pressed ? 0.65 : 1,
+          },
+        ]}
+      >
+        {grouped && <FieldMark mark={grouped.mark} colors={colors} />}
+        <View style={styles.groupFieldBody}>
+          {grouped && (
+            <Text style={{ color: colors.muted, fontSize: 13 }}>{label}</Text>
+          )}
+          <Text
+            style={[
+              grouped ? styles.groupValue : styles.choiceLabel,
+              { color: chosen ? colors.ink : colors.muted },
+            ]}
+          >
+            {chosen?.label ??
+              (options.length
+                ? `Choose ${label.toLocaleLowerCase()}`
+                : 'No options available')}
+          </Text>
+        </View>
+        {(expanded || chosen) && (
+          <Text accessible={false} style={{ color: colors.accent }}>
+            {grouped ? '›' : 'Change'}
+          </Text>
+        )}
+      </Pressable>
+      {hint && <Notice>{hint}</Notice>}
+      <Modal
+        visible={expanded}
+        presentationStyle="pageSheet"
+        animationType="fade"
+        allowSwipeDismissal
+        onRequestClose={close}
+      >
+        {expanded && (
+          <SafeAreaView
+            accessibilityViewIsModal
+            style={[
+              styles.screen,
+              styles.picker,
+              { backgroundColor: colors.background },
+            ]}
+          >
+            <View style={styles.row}>
+              <Heading>{label}</Heading>
+              <Action label="Done" onPress={close} />
+            </View>
+            {options.length > 5 && (
+              <TextInput
+                accessibilityLabel={`Search ${label.toLocaleLowerCase()}`}
+                placeholder="Search by name"
+                placeholderTextColor={colors.muted}
+                clearButtonMode="while-editing"
+                autoCapitalize="none"
+                autoCorrect={false}
+                value={query}
+                onChangeText={setQuery}
+                style={[
+                  styles.input,
+                  { backgroundColor: colors.surface, color: colors.ink },
+                ]}
+              />
+            )}
+            <FlatList
+              data={visible}
+              keyExtractor={({ id }) => id}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+              automaticallyAdjustKeyboardInsets
+              ItemSeparatorComponent={PickerSeparator}
+              ListEmptyComponent={
+                <Notice>No matches. Try a different name.</Notice>
+              }
+              renderItem={({ item: { id, label: title } }) => (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: id === selected }}
+                  onPress={() => {
+                    onSelect(id);
+                    close();
+                  }}
+                  style={({ pressed }) => [
+                    styles.choice,
+                    {
+                      backgroundColor: colors.surface,
+                      opacity: pressed ? 0.65 : 1,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.choiceLabel, { color: colors.ink }]}>
+                    {title}
+                  </Text>
+                  {id === selected && (
+                    <Text accessible={false} style={{ color: colors.accent }}>
+                      ✓
+                    </Text>
+                  )}
+                </Pressable>
+              )}
+            />
+          </SafeAreaView>
+        )}
+      </Modal>
+    </View>
+  );
+}
+
+function PickerSeparator(): ReactElement {
+  return <View style={{ height: 6 }} />;
+}
 export default function ManualLedgerScreen({
   compact = false,
   initialMode,
@@ -202,11 +454,9 @@ export default function ManualLedgerScreen({
   const [date, setDate] = useState(() => bangkokDate(new Date()));
   const [note, setNote] = useState('');
   const [merchant, setMerchant] = useState('');
-  const [splits, setSplits] = useState<readonly ExpenseSplit[]>([]);
+  const [splits, setSplits] = useState<readonly SplitDraft[]>([]);
   const [editingId, setEditingId] = useState('');
   const [editUnavailable, setEditUnavailable] = useState(false);
-  const [finishedEdit, setFinishedEdit] = useState(false);
-  const [receipt, setReceipt] = useState<{ id: string; isEdit: boolean }>();
   const [search, setSearch] = useState('');
   const [showCorrections, setShowCorrections] = useState(false);
   const [showCategoryTotals, setShowCategoryTotals] = useState(false);
@@ -218,6 +468,7 @@ export default function ManualLedgerScreen({
   );
   const [parentId, setParentId] = useState('');
   const writing = useRef(false);
+  const splitSequence = useRef(0);
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const recordY = useRef(0);
   const pending = useRef<{ id: string; request: string } | null>(null);
@@ -294,26 +545,18 @@ export default function ManualLedgerScreen({
         pending.current = { id: await newManualCommandID(), request };
       const id = pending.current.id;
       const saved = await submitManualCommand(id, command);
-      setSnapshot(saved);
       pending.current = null;
       if (compact) {
-        const entry = saved.entries.find((item) => item.id === id);
-        setReceipt(
-          entry &&
-            entry.kind !== 'opening' &&
-            entry.kind !== 'reversal' &&
-            command.kind !== 'undoEdit'
-            ? { id, isEdit: command.kind === 'edit' }
-            : undefined,
-        );
+        dismiss();
+        return;
       }
+      setSnapshot(saved);
       if (command.kind === 'account') {
         setName('');
-        if (!compact) setMode('expense');
+        setMode('expense');
       }
       if (command.kind === 'edit') {
         setEditingId('');
-        if (compact) setFinishedEdit(true);
       }
       if (command.kind !== 'undo' && command.kind !== 'undoEdit') {
         setAmount('');
@@ -403,7 +646,9 @@ export default function ManualLedgerScreen({
     .filter(({ id, kind }) => kind === 'expense' && !reversed.has(id))
     .map(({ id, merchant: payee, note: label, amount_minor, local_date }) => ({
       id,
-      label: `${payee || label || local_date} · ${formatSatang(amount_minor)}`,
+      label: [payee || label, local_date, formatSatang(amount_minor)]
+        .filter(Boolean)
+        .join(' · '),
     }));
   const original =
     expenses.find(({ id }) => id === originalId)?.id ?? expenses[0]?.id ?? '';
@@ -434,6 +679,68 @@ export default function ManualLedgerScreen({
   );
   const movingMoney = mode === 'transfer' || mode === 'cardPayment';
   const categorized = mode === 'expense' || mode === 'income';
+  const showAmountHero =
+    compact && transactionModes.some(({ id }) => id === mode);
+  const entrySurface = dark ? palette.panel : '#F4F4F5';
+  const transactionLabel = modes.find(({ id }) => id === mode)?.label;
+  const compactChoices = transactionModes.map((choice) =>
+    choice.id === 'cardPayment' ? { ...choice, label: 'Pay Card' } : choice,
+  );
+  const selectedDate = new Date(date + 'T00:00:00Z');
+  const prettyDate =
+    /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    Number.isFinite(selectedDate.getTime()) &&
+    selectedDate.toISOString().slice(0, 10) === date
+      ? dateDisplay.format(selectedDate)
+      : undefined;
+  let amountLabel: string | undefined;
+  if (showAmountHero && amount.trim()) {
+    try {
+      const minor = parseBaht(amount);
+      if (minor > 0) amountLabel = formatSatang(minor);
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+    }
+  }
+  const matched = Boolean(
+    suggestedCategory &&
+    category === suggestedCategory &&
+    category !== categoryId,
+  );
+  function groupField(
+    mark: string,
+    separated = true,
+    badge?: string,
+  ): GroupedField | undefined {
+    return showAmountHero
+      ? {
+          mark,
+          ...(separated ? { line: palette.line } : {}),
+          ...(badge ? { badge } : {}),
+        }
+      : undefined;
+  }
+
+  function toggleSplit(enabled: boolean): void {
+    if (enabled) {
+      setSplits([splitDraft(category), splitDraft()]);
+    } else if (splits.some((split) => split.amount.trim())) {
+      Alert.alert(
+        'Remove the split?',
+        'This will clear the split amounts in this draft.',
+        [
+          { text: 'Keep split', style: 'cancel' },
+          {
+            text: 'Remove split',
+            style: 'destructive',
+            onPress: () => setSplits([]),
+          },
+        ],
+      );
+    } else {
+      setSplits([]);
+    }
+  }
   const canSave =
     mode === 'account' || mode === 'category' || mode === 'manage'
       ? Boolean(name.trim())
@@ -443,21 +750,54 @@ export default function ManualLedgerScreen({
             ? original && refundCategory
             : source && (!movingMoney || destination)),
         );
-  const amountField = mode !== 'manage' && mode !== 'category' && (
-    <Field
-      label={
-        mode === 'account'
-          ? 'Opening amount in baht (optional)'
+  const amountField = mode !== 'manage' &&
+    mode !== 'category' &&
+    !showAmountHero && (
+      <Field
+        label={
+          mode === 'account'
+            ? 'Opening amount in baht (optional)'
+            : mode === 'reconcile'
+              ? 'Observed balance in baht'
+              : 'Amount in baht'
+        }
+        value={amount}
+        change={setAmount}
+        colors={colors}
+        numeric={mode !== 'reconcile'}
+      />
+    );
+  const formVisible = Boolean(snapshot && !editUnavailable);
+  const saveDisabled = !canSave || busy || (mode === 'manage' && !managed);
+  const saveLabel =
+    mode === 'account'
+      ? 'Create account'
+      : mode === 'category'
+        ? 'Create category'
+        : mode === 'manage'
+          ? 'Save name'
           : mode === 'reconcile'
-            ? 'Observed balance in baht'
-            : 'Amount in baht'
-      }
-      value={amount}
-      change={setAmount}
-      colors={colors}
-      numeric={mode !== 'reconcile'}
-    />
-  );
+            ? 'Review difference'
+            : editingId
+              ? 'Save changes'
+              : showAmountHero && transactionLabel
+                ? `Save ${transactionLabel}`
+                : 'Save transaction';
+  const recordedBalance =
+    mode === 'reconcile' ? snapshot?.summary.balances.get(source) : undefined;
+  let difference: number | undefined;
+  if (recordedBalance !== undefined && amount.trim()) {
+    try {
+      difference = reconciliationDifference(amount, recordedBalance);
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+    }
+  }
+
+  function dismiss(): void {
+    if (router.canDismiss()) router.dismiss();
+    else router.replace('/');
+  }
 
   function saveTransaction(transaction: EditableTransaction): void {
     void save(
@@ -465,6 +805,10 @@ export default function ManualLedgerScreen({
         ? { kind: 'edit', journalId: editingId, replacement: transaction }
         : transaction,
     );
+  }
+
+  function splitDraft(categoryId = '', amount = ''): SplitDraft {
+    return { rowId: splitSequence.current++, categoryId, amount };
   }
 
   function beginEdit(
@@ -523,10 +867,9 @@ export default function ManualLedgerScreen({
     );
     setSplits(
       entry.kind === 'expense' && categoriesInEntry.length > 1
-        ? categoriesInEntry.map(({ accountId: id, signedMinor }) => ({
-            categoryId: id,
-            amount: bahtInput(signedMinor),
-          }))
+        ? categoriesInEntry.map(({ accountId: id, signedMinor }) =>
+            splitDraft(id, bahtInput(signedMinor)),
+          )
         : [],
     );
     setStatus('');
@@ -535,6 +878,7 @@ export default function ManualLedgerScreen({
   }
 
   function submit(): void {
+    Keyboard.dismiss();
     switch (mode) {
       case 'manage':
         if (managed)
@@ -602,7 +946,14 @@ export default function ManualLedgerScreen({
           amount,
           note,
           merchant,
-          ...(splits.length ? { splits } : { categoryId: category }),
+          ...(splits.length
+            ? {
+                splits: splits.map(({ categoryId, amount }) => ({
+                  categoryId,
+                  amount,
+                })),
+              }
+            : { categoryId: category }),
         });
         break;
       case 'transfer':
@@ -634,667 +985,802 @@ export default function ManualLedgerScreen({
   return (
     <SafeAreaView
       edges={['bottom', 'left', 'right']}
-      style={[styles.screen, { backgroundColor: colors.background }]}
+      style={[
+        styles.screen,
+        {
+          backgroundColor:
+            showAmountHero && !dark ? palette.panel : colors.background,
+        },
+      ]}
     >
-      <ScrollView
-        ref={scroll}
-        contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled"
-        automaticallyAdjustKeyboardInsets
+      <KeyboardAvoidingView
+        style={styles.screen}
+        behavior="padding"
+        enabled={compact && Platform.OS === 'ios'}
       >
-        {compact ? (
-          <Stack.Screen
-            options={{
-              title: initialEntryId
-                ? 'Edit transaction'
-                : mode === 'account'
-                  ? 'New account'
-                  : mode === 'reconcile'
-                    ? 'Reconcile'
-                    : mode === 'manage'
-                      ? 'Manage'
-                      : mode === 'category'
-                        ? 'New category'
-                        : 'Quick Add',
-              headerRight: () => (
+        <ScrollView
+          ref={scroll}
+          contentContainerStyle={styles.content}
+          contentInsetAdjustmentBehavior="automatic"
+          keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets={!compact}
+        >
+          {compact ? (
+            <Stack.Screen
+              options={{
+                title: initialEntryId
+                  ? 'Edit transaction'
+                  : mode === 'account'
+                    ? 'New account'
+                    : mode === 'reconcile'
+                      ? 'Reconcile'
+                      : mode === 'manage'
+                        ? 'Manage'
+                        : mode === 'category'
+                          ? 'New category'
+                          : 'Quick Add',
+                headerBackVisible: false,
+              }}
+            >
+              <Stack.Toolbar placement="left">
+                <Stack.Toolbar.Button disabled={busy} onPress={dismiss}>
+                  Cancel
+                </Stack.Toolbar.Button>
+              </Stack.Toolbar>
+              <Stack.Toolbar placement="right">
+                <Stack.Toolbar.Button
+                  hidden={!formVisible}
+                  disabled={saveDisabled}
+                  onPress={submit}
+                  variant="prominent"
+                  tintColor={showAmountHero ? palette.ink : undefined}
+                >
+                  Save
+                </Stack.Toolbar.Button>
+              </Stack.Toolbar>
+            </Stack.Screen>
+          ) : (
+            <>
+              <View style={styles.options}>
+                <Link href="/checks" dismissTo style={[styles.link, ink]}>
+                  Checks
+                </Link>
+                <Link href="/financial-core" style={[styles.link, ink]}>
+                  Sample ledger
+                </Link>
+              </View>
+              <Text accessibilityRole="header" style={[styles.title, ink]}>
+                Spendy ledger
+              </Text>
+              <Text style={{ color: colors.muted }}>
+                Use test accounts and amounts while recovery is in development.
+              </Text>
+            </>
+          )}
+          {!snapshot || editUnavailable ? (
+            !editUnavailable && (
+              <Button
+                title="Reload ledger"
+                onPress={() => setLoadAttempt((attempt) => attempt + 1)}
+              />
+            )
+          ) : (
+            <>
+              {!compact && (
+                <>
+                  <View
+                    style={[styles.panel, { backgroundColor: colors.surface }]}
+                  >
+                    <Text style={{ color: colors.muted }}>Net worth</Text>
+                    <Text style={[styles.balance, ink]}>
+                      {formatSatang(snapshot.summary.netWorthMinor)}
+                    </Text>
+                    <Text style={ink}>
+                      Income {formatSatang(snapshot.summary.incomeMinor)} ·
+                      Spending {formatSatang(snapshot.summary.spendingMinor)}
+                    </Text>
+                  </View>
+                  <Button
+                    title={
+                      showCategoryTotals
+                        ? 'Hide category totals'
+                        : 'Show category totals'
+                    }
+                    onPress={() => setShowCategoryTotals((visible) => !visible)}
+                  />
+                  {showCategoryTotals &&
+                    (['income', 'expense'] as const).map((kind) => (
+                      <View
+                        key={kind}
+                        style={[
+                          styles.panel,
+                          { backgroundColor: colors.surface },
+                        ]}
+                      >
+                        <Text
+                          accessibilityRole="header"
+                          style={[styles.heading, ink]}
+                        >
+                          {kind === 'income'
+                            ? 'Income by category'
+                            : 'Spending by category'}
+                        </Text>
+                        {accounts
+                          .filter(
+                            (account) =>
+                              account.kind === kind && !account.parent_id,
+                          )
+                          .flatMap((account) => [
+                            account,
+                            ...accounts.filter(
+                              ({ parent_id }) => parent_id === account.id,
+                            ),
+                          ])
+                          .map((account) => (
+                            <View key={account.id} style={styles.row}>
+                              <Text
+                                style={[
+                                  styles.flex,
+                                  ink,
+                                  account.parent_id && { paddingLeft: 16 },
+                                ]}
+                              >
+                                {account.name}
+                                {account.archived_at ? ' · Archived' : ''}
+                              </Text>
+                              <Text style={ink}>
+                                {formatSatang(
+                                  snapshot.summary.categoryTotals.get(
+                                    account.id,
+                                  ) ?? 0,
+                                )}
+                              </Text>
+                            </View>
+                          ))}
+                      </View>
+                    ))}
+                  <Text
+                    accessibilityRole="header"
+                    style={[styles.heading, ink]}
+                  >
+                    Accounts
+                  </Text>
+                  {walletAccounts.length ? (
+                    walletAccounts.map(
+                      ({ id, name: label, kind, archived_at }) => (
+                        <View key={id} style={styles.row}>
+                          <Text style={[styles.flex, ink]}>
+                            {label}
+                            {archived_at ? ' · Archived' : ''}
+                            {kind === 'liability' ? ' · Outstanding' : ''}
+                          </Text>
+                          <Text style={ink}>
+                            {formatSatang(
+                              snapshot.summary.balances.get(id) ?? 0,
+                            )}
+                          </Text>
+                        </View>
+                      ),
+                    )
+                  ) : (
+                    <Text style={ink}>Add your first account below.</Text>
+                  )}
+                  <Text
+                    accessibilityRole="header"
+                    style={[styles.heading, ink]}
+                    onLayout={(event) => {
+                      recordY.current = event.nativeEvent.layout.y;
+                    }}
+                  >
+                    {editingId ? 'Edit transaction' : 'Record'}
+                  </Text>
+                </>
+              )}
+              {editingId && !compact && (
                 <Button
-                  title="Done"
+                  title="Cancel edit"
                   disabled={busy}
                   onPress={() => {
-                    if (router.canDismiss()) router.dismiss();
-                    else router.replace('/');
-                  }}
-                />
-              ),
-            }}
-          />
-        ) : (
-          <>
-            <View style={styles.options}>
-              <Link href="/checks" dismissTo style={[styles.link, ink]}>
-                Checks
-              </Link>
-              <Link href="/financial-core" style={[styles.link, ink]}>
-                Sample ledger
-              </Link>
-            </View>
-            <Text accessibilityRole="header" style={[styles.title, ink]}>
-              Spendy ledger
-            </Text>
-            <Text style={{ color: colors.muted }}>
-              Use test accounts and amounts while recovery is in development.
-            </Text>
-          </>
-        )}
-        {!snapshot || editUnavailable || finishedEdit ? (
-          !editUnavailable &&
-          !finishedEdit && (
-            <Button
-              title="Reload ledger"
-              onPress={() => setLoadAttempt((attempt) => attempt + 1)}
-            />
-          )
-        ) : (
-          <>
-            {!compact && (
-              <>
-                <View
-                  style={[styles.panel, { backgroundColor: colors.surface }]}
-                >
-                  <Text style={{ color: colors.muted }}>Net worth</Text>
-                  <Text style={[styles.balance, ink]}>
-                    {formatSatang(snapshot.summary.netWorthMinor)}
-                  </Text>
-                  <Text style={ink}>
-                    Income {formatSatang(snapshot.summary.incomeMinor)} ·
-                    Spending {formatSatang(snapshot.summary.spendingMinor)}
-                  </Text>
-                </View>
-                <Button
-                  title={
-                    showCategoryTotals
-                      ? 'Hide category totals'
-                      : 'Show category totals'
-                  }
-                  onPress={() => setShowCategoryTotals((visible) => !visible)}
-                />
-                {showCategoryTotals &&
-                  (['income', 'expense'] as const).map((kind) => (
-                    <View
-                      key={kind}
-                      style={[
-                        styles.panel,
-                        { backgroundColor: colors.surface },
-                      ]}
-                    >
-                      <Text
-                        accessibilityRole="header"
-                        style={[styles.heading, ink]}
-                      >
-                        {kind === 'income'
-                          ? 'Income by category'
-                          : 'Spending by category'}
-                      </Text>
-                      {accounts
-                        .filter(
-                          (account) =>
-                            account.kind === kind && !account.parent_id,
-                        )
-                        .flatMap((account) => [
-                          account,
-                          ...accounts.filter(
-                            ({ parent_id }) => parent_id === account.id,
-                          ),
-                        ])
-                        .map((account) => (
-                          <View key={account.id} style={styles.row}>
-                            <Text
-                              style={[
-                                styles.flex,
-                                ink,
-                                account.parent_id && { paddingLeft: 16 },
-                              ]}
-                            >
-                              {account.name}
-                              {account.archived_at ? ' · Archived' : ''}
-                            </Text>
-                            <Text style={ink}>
-                              {formatSatang(
-                                snapshot.summary.categoryTotals.get(
-                                  account.id,
-                                ) ?? 0,
-                              )}
-                            </Text>
-                          </View>
-                        ))}
-                    </View>
-                  ))}
-                <Text accessibilityRole="header" style={[styles.heading, ink]}>
-                  Accounts
-                </Text>
-                {walletAccounts.length ? (
-                  walletAccounts.map(
-                    ({ id, name: label, kind, archived_at }) => (
-                      <View key={id} style={styles.row}>
-                        <Text style={[styles.flex, ink]}>
-                          {label}
-                          {archived_at ? ' · Archived' : ''}
-                          {kind === 'liability' ? ' · Outstanding' : ''}
-                        </Text>
-                        <Text style={ink}>
-                          {formatSatang(snapshot.summary.balances.get(id) ?? 0)}
-                        </Text>
-                      </View>
-                    ),
-                  )
-                ) : (
-                  <Text style={ink}>Add your first account below.</Text>
-                )}
-                <Text
-                  accessibilityRole="header"
-                  style={[styles.heading, ink]}
-                  onLayout={(event) => {
-                    recordY.current = event.nativeEvent.layout.y;
-                  }}
-                >
-                  {editingId ? 'Edit transaction' : 'Record'}
-                </Text>
-              </>
-            )}
-            {editingId && !compact && (
-              <Button
-                title="Cancel edit"
-                disabled={busy}
-                onPress={() => {
-                  setEditingId('');
-                  setAmount('');
-                  setNote('');
-                  setMerchant('');
-                  setFee('');
-                  setSplits([]);
-                  setDate(bangkokDate(new Date()));
-                }}
-              />
-            )}
-            {(!compact ||
-              (!initialEntryId &&
-                [
-                  'expense',
-                  'income',
-                  'transfer',
-                  'cardPayment',
-                  'refund',
-                ].includes(mode))) && (
-              <Options
-                options={
-                  compact
-                    ? modes.filter(({ id }) =>
-                        [
-                          'expense',
-                          'income',
-                          'transfer',
-                          'cardPayment',
-                          'refund',
-                        ].includes(id),
-                      )
-                    : modes
-                }
-                selected={mode}
-                colors={colors}
-                onSelect={(id) => {
-                  const selected = modes.find(
-                    (candidate) => candidate.id === id,
-                  );
-                  if (selected) {
-                    if (editingId) setDate(bangkokDate(new Date()));
                     setEditingId('');
-                    setMode(selected.id);
-                    setName(
-                      selected.id === 'manage' ? (managed?.name ?? '') : '',
-                    );
                     setAmount('');
                     setNote('');
-                    setFee('');
                     setMerchant('');
+                    setFee('');
                     setSplits([]);
-                    setStatus('');
-                  }
-                }}
-              />
-            )}
-            {mode === 'manage' && (
-              <>
-                <Text style={{ color: colors.muted }}>Account or category</Text>
-                <Options
-                  options={accounts.map((account) => ({
-                    id: account.id,
-                    label:
-                      categoryName(account) +
-                      (account.archived_at ? ' · Archived' : ''),
-                  }))}
-                  selected={managedId}
-                  colors={colors}
-                  onSelect={(id) => {
-                    setManagedId(id);
-                    setName(
-                      accounts.find((account) => account.id === id)?.name ?? '',
-                    );
+                    setDate(bangkokDate(new Date()));
                   }}
                 />
-                {managed && (
-                  <>
-                    <Field
-                      label="Name"
-                      value={name}
-                      change={setName}
-                      colors={colors}
+              )}
+              {showAmountHero && (
+                <Panel
+                  style={{
+                    backgroundColor: entrySurface,
+                    alignItems: 'center',
+                    paddingVertical: 17,
+                    gap: 4,
+                  }}
+                >
+                  <Text style={{ color: colors.muted, fontSize: 14 }}>
+                    Amount (THB)
+                  </Text>
+                  <View style={styles.amountLine}>
+                    <Text
+                      accessible={false}
+                      style={{
+                        color: colors.muted,
+                        fontSize: 29,
+                        fontWeight: '600',
+                      }}
+                    >
+                      ฿
+                    </Text>
+                    <TextInput
+                      accessibilityLabel="Amount in baht"
+                      value={amount}
+                      onChangeText={setAmount}
+                      keyboardType="decimal-pad"
+                      placeholder="0.00"
+                      placeholderTextColor={colors.muted}
+                      style={[styles.amountHero, ink]}
                     />
-                    <Button
-                      title={managed.archived_at ? 'Restore' : 'Archive'}
-                      disabled={busy}
-                      onPress={() =>
-                        void save({
-                          kind: 'setArchived',
-                          accountId: managed.id,
-                          archived: !managed.archived_at,
-                        })
-                      }
-                    />
-                  </>
-                )}
-              </>
-            )}
-            {mode === 'category' && (
-              <>
-                <Field
-                  label="Category name"
-                  value={name}
-                  change={setName}
-                  colors={colors}
-                />
+                  </View>
+                  <Text
+                    style={{
+                      color: colors.muted,
+                      fontSize: 13,
+                      textAlign: 'center',
+                    }}
+                  >
+                    {prettyDate
+                      ? `Bangkok (ICT) · ${prettyDate}`
+                      : 'Bangkok (ICT)'}
+                  </Text>
+                </Panel>
+              )}
+              {(!compact || (!initialEntryId && showAmountHero)) && (
                 <Options
-                  options={[
-                    { id: 'expense', label: 'Expense category' },
-                    { id: 'income', label: 'Income category' },
-                  ]}
-                  selected={categoryKind}
-                  colors={colors}
+                  options={compact ? compactChoices : modes}
+                  selected={mode}
+                  colors={
+                    showAmountHero
+                      ? {
+                          ...colors,
+                          surface: entrySurface,
+                          accent: palette.ink,
+                          onAccent: palette.panel,
+                        }
+                      : colors
+                  }
+                  segmented={showAmountHero}
                   onSelect={(id) => {
-                    if (id === 'expense' || id === 'income') {
-                      setCategoryKind(id);
-                      setParentId('');
+                    const selected = modes.find(
+                      (candidate) => candidate.id === id,
+                    );
+                    if (selected && selected.id !== mode) {
+                      if (editingId) setDate(bangkokDate(new Date()));
+                      setEditingId('');
+                      setMode(selected.id);
+                      setName(
+                        selected.id === 'manage' ? (managed?.name ?? '') : '',
+                      );
+                      setAmount('');
+                      setNote('');
+                      setFee('');
+                      setMerchant('');
+                      setSplits([]);
+                      setStatus('');
                     }
                   }}
                 />
-                <Text style={{ color: colors.muted }}>Parent category</Text>
-                <Options
-                  options={[
-                    { id: '', label: 'None' },
-                    ...topCategories.map(({ id, name: label }) => ({
-                      id,
-                      label,
-                    })),
-                  ]}
-                  selected={parentId}
-                  onSelect={setParentId}
-                  colors={colors}
-                />
-              </>
-            )}
-            {mode === 'account' && (
-              <>
-                <Field
-                  label="Account name"
-                  value={name}
-                  change={setName}
-                  colors={colors}
-                />
-                <Options
-                  options={accountSubtypes.map((id) => ({ id, label: id }))}
-                  selected={subtype}
-                  colors={colors}
-                  onSelect={(id) => {
-                    const selected = accountSubtypes.find(
-                      (candidate) => candidate === id,
-                    );
-                    if (selected) setSubtype(selected);
-                  }}
-                />
-              </>
-            )}
-            {compact && mode !== 'refund' && amountField}
-            {(movingMoney || categorized || mode === 'reconcile') && (
-              <>
-                <Text style={{ color: colors.muted }}>
-                  {movingMoney ? 'From account' : 'Account'}
-                </Text>
-                <Options
+              )}
+              {mode === 'manage' && (
+                <>
+                  <ChoiceField
+                    label="Account or category"
+                    options={accounts.map((account) => ({
+                      id: account.id,
+                      label:
+                        categoryName(account) +
+                        (account.archived_at ? ' · Archived' : ''),
+                    }))}
+                    selected={managedId}
+                    colors={colors}
+                    onSelect={(id) => {
+                      setManagedId(id);
+                      setName(
+                        accounts.find((account) => account.id === id)?.name ??
+                          '',
+                      );
+                    }}
+                  />
+                  {managed && (
+                    <>
+                      <Field
+                        label="Name"
+                        value={name}
+                        change={setName}
+                        colors={colors}
+                      />
+                      <Button
+                        title={managed.archived_at ? 'Restore' : 'Archive'}
+                        disabled={busy}
+                        onPress={() =>
+                          void save({
+                            kind: 'setArchived',
+                            accountId: managed.id,
+                            archived: !managed.archived_at,
+                          })
+                        }
+                      />
+                    </>
+                  )}
+                </>
+              )}
+              {mode === 'category' && (
+                <>
+                  <Field
+                    label="Category name"
+                    value={name}
+                    change={setName}
+                    colors={colors}
+                  />
+                  <Options
+                    options={[
+                      { id: 'expense', label: 'Expense category' },
+                      { id: 'income', label: 'Income category' },
+                    ]}
+                    selected={categoryKind}
+                    colors={colors}
+                    onSelect={(id) => {
+                      if (id === 'expense' || id === 'income') {
+                        setCategoryKind(id);
+                        setParentId('');
+                      }
+                    }}
+                  />
+                  <ChoiceField
+                    label="Parent category"
+                    options={[
+                      { id: '', label: 'None' },
+                      ...topCategories.map(({ id, name: label }) => ({
+                        id,
+                        label,
+                      })),
+                    ]}
+                    selected={parentId}
+                    onSelect={setParentId}
+                    colors={colors}
+                  />
+                </>
+              )}
+              {mode === 'account' && (
+                <>
+                  <Field
+                    label="Account name"
+                    value={name}
+                    change={setName}
+                    colors={colors}
+                  />
+                  <Options
+                    options={accountSubtypes.map((id) => ({ id, label: id }))}
+                    selected={subtype}
+                    colors={colors}
+                    onSelect={(id) => {
+                      const selected = accountSubtypes.find(
+                        (candidate) => candidate === id,
+                      );
+                      if (selected) setSubtype(selected);
+                    }}
+                  />
+                </>
+              )}
+              {compact &&
+                mode !== 'refund' &&
+                mode !== 'reconcile' &&
+                amountField}
+              {compact && mode === 'reconcile' && (
+                <ChoiceField
+                  label="Account"
                   options={sources}
                   selected={source}
                   onSelect={setAccountId}
                   colors={colors}
                 />
-              </>
-            )}
-            {movingMoney && (
-              <>
-                <Text style={{ color: colors.muted }}>To account</Text>
-                <Options
-                  options={destinations}
-                  selected={destination}
-                  onSelect={setDestinationId}
-                  colors={colors}
-                />
-                {!destination && (
-                  <Text style={ink}>
-                    Add another eligible account to continue.
-                  </Text>
-                )}
-              </>
-            )}
-            {categorized && splits.length === 0 && (
-              <>
-                <Text style={{ color: colors.muted }}>Category</Text>
-                <Options
-                  options={categories}
-                  selected={category}
-                  onSelect={setCategoryId}
-                  colors={colors}
-                />
-              </>
-            )}
-            {mode === 'expense' && (
-              <>
-                {splits.map((split, index) => (
-                  <View
-                    key={index}
-                    style={[styles.panel, { backgroundColor: colors.surface }]}
-                  >
-                    <Text style={ink}>Split {index + 1}</Text>
-                    <Options
-                      options={categories}
-                      selected={split.categoryId}
-                      onSelect={(id) =>
-                        setSplits((current) =>
-                          current.map((row, i) =>
-                            i === index ? { ...row, categoryId: id } : row,
-                          ),
-                        )
+              )}
+              {compact && mode === 'reconcile' && (
+                <Panel>
+                  {recordedBalance !== undefined && (
+                    <Row title="Recorded balance" minor={recordedBalance} />
+                  )}
+                  {amountField}
+                  {difference !== undefined && (
+                    <Text
+                      style={{
+                        color: difference ? palette.warning : palette.positive,
+                        fontWeight: '600',
+                      }}
+                    >
+                      {difference
+                        ? `Adjustment needed · ${formatSatang(difference)}`
+                        : 'Balances match'}
+                    </Text>
+                  )}
+                </Panel>
+              )}
+              {((!compact && mode === 'reconcile') ||
+                showAmountHero ||
+                mode === 'expense' ||
+                mode === 'income' ||
+                mode === 'transfer' ||
+                mode === 'cardPayment' ||
+                mode === 'refund' ||
+                mode === 'account') && (
+                <View
+                  style={
+                    showAmountHero
+                      ? [styles.entryGroup, { backgroundColor: entrySurface }]
+                      : styles.entryFields
+                  }
+                >
+                  {(movingMoney ||
+                    categorized ||
+                    (!compact && mode === 'reconcile')) && (
+                    <ChoiceField
+                      label={movingMoney ? 'From account' : 'Account'}
+                      options={sources}
+                      selected={source}
+                      onSelect={setAccountId}
+                      colors={colors}
+                      grouped={groupField('◈', false)}
+                    />
+                  )}
+                  {movingMoney && (
+                    <>
+                      <ChoiceField
+                        label="To account"
+                        grouped={groupField('↪')}
+                        options={destinations}
+                        selected={destination}
+                        onSelect={setDestinationId}
+                        colors={colors}
+                      />
+                      {!destination && (
+                        <Text style={ink}>
+                          Add another eligible account to continue.
+                        </Text>
+                      )}
+                    </>
+                  )}
+                  {categorized && (
+                    <Field
+                      label={
+                        showAmountHero ? 'Merchant' : 'Merchant (optional)'
                       }
+                      placeholder={showAmountHero ? 'Optional' : undefined}
+                      grouped={groupField(
+                        '▤',
+                        true,
+                        matched ? 'Rule matched' : undefined,
+                      )}
+                      value={merchant}
+                      change={setMerchant}
                       colors={colors}
                     />
+                  )}
+                  {categorized && splits.length === 0 && (
+                    <ChoiceField
+                      label="Category"
+                      grouped={groupField('◇')}
+                      options={categories}
+                      selected={category}
+                      onSelect={setCategoryId}
+                      colors={colors}
+                      {...(!showAmountHero && matched
+                        ? { hint: 'Suggested from your merchant rules' }
+                        : {})}
+                    />
+                  )}
+                  {mode === 'refund' && (
+                    <>
+                      <ChoiceField
+                        label="Original expense"
+                        grouped={groupField('↶', false)}
+                        options={expenses}
+                        selected={original}
+                        onSelect={(id) => {
+                          setOriginalId(id);
+                          setRefundCategoryId('');
+                        }}
+                        colors={colors}
+                      />
+                      {!original && (
+                        <Text style={ink}>
+                          Record an expense before adding its refund.
+                        </Text>
+                      )}
+                      {refundCategories.length > 1 && (
+                        <ChoiceField
+                          label="Category to refund"
+                          grouped={groupField('◇')}
+                          options={refundCategories}
+                          selected={refundCategory ?? ''}
+                          onSelect={setRefundCategoryId}
+                          colors={colors}
+                        />
+                      )}
+                    </>
+                  )}
+                  {(!compact || mode === 'refund') && amountField}
+                  {mode === 'transfer' && (
                     <Field
-                      label={`Split ${index + 1} amount in baht`}
-                      value={split.amount}
-                      change={(value) =>
-                        setSplits((current) =>
-                          current.map((row, i) =>
-                            i === index ? { ...row, amount: value } : row,
-                          ),
-                        )
-                      }
+                      label="Fee in baht (optional)"
+                      grouped={groupField('฿')}
+                      value={fee}
+                      change={setFee}
                       colors={colors}
                       numeric
                     />
+                  )}
+                  {mode !== 'manage' &&
+                    mode !== 'category' &&
+                    mode !== 'reconcile' && (
+                      <Field
+                        label={showAmountHero ? 'Date' : 'Date (YYYY-MM-DD)'}
+                        display={showAmountHero ? prettyDate : undefined}
+                        placeholder={showAmountHero ? 'YYYY-MM-DD' : undefined}
+                        grouped={groupField('▦', true, 'ICT')}
+                        value={date}
+                        change={setDate}
+                        colors={colors}
+                      />
+                    )}
+                  {mode !== 'account' &&
+                    mode !== 'manage' &&
+                    mode !== 'category' &&
+                    mode !== 'reconcile' && (
+                      <Field
+                        label={showAmountHero ? 'Note' : 'Note (optional)'}
+                        placeholder={
+                          showAmountHero ? 'Optional memo' : undefined
+                        }
+                        grouped={groupField('≡')}
+                        value={note}
+                        change={setNote}
+                        colors={colors}
+                      />
+                    )}
+                </View>
+              )}
+              {mode === 'expense' && (
+                <>
+                  {showAmountHero && (
+                    <View
+                      style={[
+                        styles.splitSwitch,
+                        { backgroundColor: entrySurface },
+                      ]}
+                    >
+                      <View style={styles.groupFieldBody}>
+                        <Text style={[styles.groupValue, ink]}>
+                          Split across categories
+                        </Text>
+                        <Text style={{ color: colors.muted, fontSize: 13 }}>
+                          {amountLabel
+                            ? `Divide ${amountLabel} across categories`
+                            : 'Divide this expense across categories'}
+                        </Text>
+                      </View>
+                      <Switch
+                        accessibilityLabel="Split across categories"
+                        value={splits.length > 0}
+                        onValueChange={toggleSplit}
+                        disabled={busy}
+                      />
+                    </View>
+                  )}
+                  {splits.map((split, index) => (
+                    <View
+                      key={split.rowId}
+                      style={[
+                        styles.panel,
+                        { backgroundColor: colors.surface },
+                      ]}
+                    >
+                      <Text style={ink}>Split {index + 1}</Text>
+                      <ChoiceField
+                        label={`Split ${index + 1} category`}
+                        options={categories}
+                        selected={split.categoryId}
+                        onSelect={(id) =>
+                          setSplits((current) =>
+                            current.map((row) =>
+                              row.rowId === split.rowId
+                                ? { ...row, categoryId: id }
+                                : row,
+                            ),
+                          )
+                        }
+                        colors={colors}
+                      />
+                      <Field
+                        label={`Split ${index + 1} amount in baht`}
+                        value={split.amount}
+                        change={(value) =>
+                          setSplits((current) =>
+                            current.map((row) =>
+                              row.rowId === split.rowId
+                                ? { ...row, amount: value }
+                                : row,
+                            ),
+                          )
+                        }
+                        colors={colors}
+                        numeric
+                      />
+                      <Button
+                        title={`Remove split ${index + 1}`}
+                        onPress={() =>
+                          setSplits((current) =>
+                            current.filter((row) => row.rowId !== split.rowId),
+                          )
+                        }
+                      />
+                    </View>
+                  ))}
+                  {(!showAmountHero || splits.length > 0) && (
                     <Button
-                      title={`Remove split ${index + 1}`}
+                      title={
+                        splits.length
+                          ? 'Add another split'
+                          : 'Split across categories'
+                      }
                       onPress={() =>
-                        setSplits((current) =>
-                          current.filter((_, i) => i !== index),
+                        setSplits(
+                          splits.length
+                            ? [...splits, splitDraft()]
+                            : [splitDraft(category), splitDraft()],
                         )
                       }
                     />
-                  </View>
-                ))}
-                <Button
-                  title={
-                    splits.length
-                      ? 'Add another split'
-                      : 'Split across categories'
-                  }
-                  onPress={() =>
-                    setSplits((current) =>
-                      current.length
-                        ? [...current, { categoryId: '', amount: '' }]
-                        : [
-                            { categoryId: category, amount: '' },
-                            { categoryId: '', amount: '' },
-                          ],
-                    )
-                  }
-                />
-              </>
-            )}
-            {mode === 'refund' && (
-              <>
-                <Text style={{ color: colors.muted }}>Original expense</Text>
-                <Options
-                  options={expenses}
-                  selected={original}
-                  onSelect={(id) => {
-                    setOriginalId(id);
-                    setRefundCategoryId('');
-                  }}
-                  colors={colors}
-                />
-                {!original && (
-                  <Text style={ink}>
-                    Record an expense before adding its refund.
-                  </Text>
-                )}
-                {refundCategories.length > 1 && (
-                  <>
-                    <Text style={{ color: colors.muted }}>
-                      Category to refund
-                    </Text>
-                    <Options
-                      options={refundCategories}
-                      selected={refundCategory ?? ''}
-                      onSelect={setRefundCategoryId}
-                      colors={colors}
-                    />
-                  </>
-                )}
-              </>
-            )}
-            {(!compact || mode === 'refund') && amountField}
-            {mode === 'transfer' && (
-              <Field
-                label="Fee in baht (optional)"
-                value={fee}
-                change={setFee}
-                colors={colors}
-                numeric
-              />
-            )}
-            {mode !== 'manage' &&
-              mode !== 'category' &&
-              mode !== 'reconcile' && (
-                <Field
-                  label="Date (YYYY-MM-DD)"
-                  value={date}
-                  change={setDate}
-                  colors={colors}
+                  )}
+                </>
+              )}
+              {!compact && (
+                <Action
+                  primary
+                  label={saveLabel}
+                  disabled={saveDisabled}
+                  onPress={submit}
                 />
               )}
-            {mode !== 'account' &&
-              mode !== 'manage' &&
-              mode !== 'category' &&
-              mode !== 'reconcile' && (
-                <Field
-                  label="Note (optional)"
-                  value={note}
-                  change={setNote}
-                  colors={colors}
-                />
+              {!compact && (busy || status) && (
+                <Text accessibilityLiveRegion="polite" style={ink}>
+                  {busy ? 'Saving…' : status}
+                </Text>
               )}
-            {categorized && (
-              <Field
-                label="Merchant (optional)"
-                value={merchant}
-                change={setMerchant}
-                colors={colors}
-              />
-            )}
-            <Button
-              title={
-                mode === 'account'
-                  ? 'Create account'
-                  : mode === 'category'
-                    ? 'Create category'
-                    : mode === 'manage'
-                      ? 'Save name'
-                      : mode === 'reconcile'
-                        ? 'Review difference'
-                        : editingId
-                          ? 'Save changes'
-                          : 'Save transaction'
-              }
-              disabled={!canSave || busy || (mode === 'manage' && !managed)}
-              onPress={submit}
-            />
-            <Text accessibilityLiveRegion="polite" style={ink}>
-              {busy ? 'Saving…' : status}
-            </Text>
-            {mode === 'reconcile' && snapshot.observations.length > 0 && (
-              <>
-                <Text accessibilityRole="header" style={[styles.heading, ink]}>
-                  Recent balance checks
-                </Text>
-                {snapshot.observations.map((observation) => (
-                  <Text key={observation.id} style={ink}>
-                    {accountNames.get(observation.account_id)} ·{' '}
-                    {observation.reporting_date} ·{' '}
-                    {formatSatang(observation.observed_minor)}
-                    {observation.adjustment_journal_id &&
-                    reversed.has(observation.adjustment_journal_id)
-                      ? ' · Adjustment undone'
-                      : ''}
-                  </Text>
-                ))}
-              </>
-            )}
-            {!compact && (
-              <>
-                <Text accessibilityRole="header" style={[styles.heading, ink]}>
-                  Activity
-                </Text>
-                <Field
-                  label="Search activity"
-                  value={search}
-                  change={(value) => {
-                    setSearch(value);
-                    setHistoryLimit(20);
-                  }}
-                  colors={colors}
-                />
-                <Button
-                  title={
-                    showCorrections
-                      ? 'Hide correction history'
-                      : 'Show correction history'
-                  }
-                  onPress={() => setShowCorrections((visible) => !visible)}
-                />
-                {!activity.length && (
-                  <Text style={ink}>
-                    {query
-                      ? 'No matching activity.'
-                      : 'Transactions will appear here.'}
-                  </Text>
-                )}
-                {activity.slice(0, historyLimit).map((entry) => (
-                  <View
-                    key={entry.id}
-                    style={[styles.panel, { backgroundColor: colors.surface }]}
+              {mode === 'reconcile' && snapshot.observations.length > 0 && (
+                <>
+                  <Text
+                    accessibilityRole="header"
+                    style={[styles.heading, ink]}
                   >
-                    <View style={styles.row}>
-                      <Text style={[styles.flex, ink]}>
-                        {entryLabels[entry.kind]}
-                        {reversed.has(entry.id)
-                          ? replaced.has(entry.id)
-                            ? ' · Replaced'
-                            : ' · Undone'
-                          : ''}
-                        {entry.replaces_id && !reversed.has(entry.id)
-                          ? ' · Edited'
-                          : ''}
-                      </Text>
-                      <Text style={ink}>
-                        {formatSatang(entry.amount_minor)}
-                      </Text>
-                    </View>
-                    <Text style={{ color: colors.muted }}>
-                      {entry.local_date}
-                      {entry.merchant ? ` · ${entry.merchant}` : ''}
-                      {entry.note ? ` · ${entry.note}` : ''}
+                    Recent balance checks
+                  </Text>
+                  {snapshot.observations.map((observation) => (
+                    <Text key={observation.id} style={ink}>
+                      {accountNames.get(observation.account_id)} ·{' '}
+                      {observation.reporting_date} ·{' '}
+                      {formatSatang(observation.observed_minor)}
+                      {observation.adjustment_journal_id &&
+                      reversed.has(observation.adjustment_journal_id)
+                        ? ' · Adjustment undone'
+                        : ''}
                     </Text>
-                    {entry.postings.map(
-                      ({ accountId: id, signedMinor }) =>
-                        accountNames.has(id) && (
-                          <View key={id} style={styles.row}>
-                            <Text
-                              style={[styles.flex, { color: colors.muted }]}
-                            >
-                              {accountNames.get(id)}
-                            </Text>
-                            <Text style={{ color: colors.muted }}>
-                              {formatSatang(signedMinor)}
-                            </Text>
-                          </View>
-                        ),
-                    )}
-                    {!reversed.has(entry.id) &&
-                      (entry.kind === 'expense' ||
-                        entry.kind === 'income' ||
-                        entry.kind === 'transfer' ||
-                        entry.kind === 'cardPayment') && (
-                        <Button
-                          title="Edit transaction"
-                          disabled={busy}
-                          onPress={() => beginEdit(entry)}
-                        />
+                  ))}
+                </>
+              )}
+              {!compact && (
+                <>
+                  <Text
+                    accessibilityRole="header"
+                    style={[styles.heading, ink]}
+                  >
+                    Activity
+                  </Text>
+                  <Field
+                    label="Search activity"
+                    value={search}
+                    change={(value) => {
+                      setSearch(value);
+                      setHistoryLimit(20);
+                    }}
+                    colors={colors}
+                  />
+                  <Button
+                    title={
+                      showCorrections
+                        ? 'Hide correction history'
+                        : 'Show correction history'
+                    }
+                    onPress={() => setShowCorrections((visible) => !visible)}
+                  />
+                  {!activity.length && (
+                    <Text style={ink}>
+                      {query
+                        ? 'No matching activity.'
+                        : 'Transactions will appear here.'}
+                    </Text>
+                  )}
+                  {activity.slice(0, historyLimit).map((entry) => (
+                    <View
+                      key={entry.id}
+                      style={[
+                        styles.panel,
+                        { backgroundColor: colors.surface },
+                      ]}
+                    >
+                      <View style={styles.row}>
+                        <Text style={[styles.flex, ink]}>
+                          {entryLabels[entry.kind]}
+                          {reversed.has(entry.id)
+                            ? replaced.has(entry.id)
+                              ? ' · Replaced'
+                              : ' · Undone'
+                            : ''}
+                          {entry.replaces_id && !reversed.has(entry.id)
+                            ? ' · Edited'
+                            : ''}
+                        </Text>
+                        <Text style={ink}>
+                          {formatSatang(entry.amount_minor)}
+                        </Text>
+                      </View>
+                      <Text style={{ color: colors.muted }}>
+                        {entry.local_date}
+                        {entry.merchant ? ` · ${entry.merchant}` : ''}
+                        {entry.note ? ` · ${entry.note}` : ''}
+                      </Text>
+                      {entry.postings.map(
+                        ({ accountId: id, signedMinor }) =>
+                          accountNames.has(id) && (
+                            <View key={id} style={styles.row}>
+                              <Text
+                                style={[styles.flex, { color: colors.muted }]}
+                              >
+                                {accountNames.get(id)}
+                              </Text>
+                              <Text style={{ color: colors.muted }}>
+                                {formatSatang(signedMinor)}
+                              </Text>
+                            </View>
+                          ),
                       )}
-                    {entry.replaces_id && !reversed.has(entry.id) && (
-                      <Button
-                        title="Undo edit"
-                        disabled={busy}
-                        onPress={() => {
-                          Alert.alert(
-                            'Undo this edit?',
-                            'Spendy will restore the previous version.',
-                            [
-                              { text: 'Cancel', style: 'cancel' },
-                              {
-                                text: 'Restore previous version',
-                                onPress: () =>
-                                  void save({
-                                    kind: 'undoEdit',
-                                    journalId: entry.id,
-                                  }),
-                              },
-                            ],
-                          );
-                        }}
-                      />
-                    )}
-                    {entry.kind !== 'opening' &&
-                      entry.kind !== 'reversal' &&
-                      !reversed.has(entry.id) && (
+                      {!reversed.has(entry.id) &&
+                        (entry.kind === 'expense' ||
+                          entry.kind === 'income' ||
+                          entry.kind === 'transfer' ||
+                          entry.kind === 'cardPayment') && (
+                          <Button
+                            title="Edit transaction"
+                            disabled={busy}
+                            onPress={() => beginEdit(entry)}
+                          />
+                        )}
+                      {entry.replaces_id && !reversed.has(entry.id) && (
                         <Button
-                          title="Undo transaction"
+                          title="Undo edit"
                           disabled={busy}
                           onPress={() => {
                             Alert.alert(
-                              'Undo this transaction?',
-                              'Spendy will post a reversal and keep both entries in the history.',
+                              'Undo this edit?',
+                              'Spendy will restore the previous version.',
                               [
                                 { text: 'Cancel', style: 'cancel' },
                                 {
-                                  text: 'Undo',
+                                  text: 'Restore previous version',
                                   onPress: () =>
                                     void save({
-                                      kind: 'undo',
+                                      kind: 'undoEdit',
                                       journalId: entry.id,
                                     }),
                                 },
@@ -1303,53 +1789,129 @@ export default function ManualLedgerScreen({
                           }}
                         />
                       )}
-                  </View>
-                ))}
-                {historyLimit < activity.length && (
-                  <Button
-                    title="Show more activity"
-                    onPress={() => setHistoryLimit((limit) => limit + 20)}
-                  />
-                )}
-              </>
+                      {entry.kind !== 'opening' &&
+                        entry.kind !== 'reversal' &&
+                        !reversed.has(entry.id) && (
+                          <Button
+                            title="Undo transaction"
+                            disabled={busy}
+                            onPress={() => {
+                              Alert.alert(
+                                'Undo this transaction?',
+                                'Spendy will post a reversal and keep both entries in the history.',
+                                [
+                                  { text: 'Cancel', style: 'cancel' },
+                                  {
+                                    text: 'Undo',
+                                    onPress: () =>
+                                      void save({
+                                        kind: 'undo',
+                                        journalId: entry.id,
+                                      }),
+                                  },
+                                ],
+                              );
+                            }}
+                          />
+                        )}
+                    </View>
+                  ))}
+                  {historyLimit < activity.length && (
+                    <Button
+                      title="Show more activity"
+                      onPress={() => setHistoryLimit((limit) => limit + 20)}
+                    />
+                  )}
+                </>
+              )}
+            </>
+          )}
+          {!formVisible && (
+            <Text accessibilityLiveRegion="polite" style={ink}>
+              {busy ? 'Saving…' : status}
+            </Text>
+          )}
+        </ScrollView>
+        {compact && formVisible && (
+          <View
+            style={[
+              styles.footer,
+              { backgroundColor: palette.panel, borderTopColor: palette.line },
+            ]}
+          >
+            {(busy || status) && (
+              <Text accessibilityLiveRegion="polite" style={ink}>
+                {busy ? 'Saving…' : status}
+              </Text>
             )}
-          </>
-        )}
-        {(!snapshot || editUnavailable || finishedEdit) && (
-          <Text accessibilityLiveRegion="polite" style={ink}>
-            {busy ? 'Saving…' : status}
-          </Text>
-        )}
-        {compact && receipt && (
-          <View style={styles.options}>
-            <Action
-              label="View transaction"
-              href={{
-                pathname: '/transaction/[id]',
-                params: { id: receipt.id },
-              }}
-              disabled={busy}
-            />
-            <Action
-              label={receipt.isEdit ? 'Undo edit' : 'Undo transaction'}
-              disabled={busy}
-              onPress={() =>
-                void save({
-                  kind: receipt.isEdit ? 'undoEdit' : 'undo',
-                  journalId: receipt.id,
-                })
-              }
-            />
+            {showAmountHero ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ disabled: saveDisabled }}
+                disabled={saveDisabled}
+                onPress={submit}
+                style={({ pressed }) => [
+                  styles.entrySave,
+                  {
+                    backgroundColor: palette.ink,
+                    opacity: pressed || saveDisabled ? 0.55 : 1,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    color: palette.panel,
+                    fontSize: 16,
+                    fontWeight: '600',
+                    textAlign: 'center',
+                  }}
+                >
+                  {saveLabel}
+                  {amountLabel ? ` · ${amountLabel}` : ''}
+                </Text>
+              </Pressable>
+            ) : (
+              <Action
+                primary
+                label={saveLabel}
+                disabled={saveDisabled}
+                onPress={submit}
+              />
+            )}
           </View>
         )}
-      </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  content: { gap: 13, padding: 22, paddingBottom: 36 },
+  content: { gap: 13, padding: 16, paddingBottom: 24 },
+  amountLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    alignSelf: 'stretch',
+    gap: 9,
+  },
+  amountHero: {
+    minWidth: 100,
+    maxWidth: '84%',
+    flexShrink: 1,
+    fontSize: 38,
+    minHeight: 52,
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    fontWeight: '500',
+    fontVariant: ['tabular-nums'],
+    textAlign: 'center',
+  },
+  footer: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    gap: 8,
+  },
   link: { textDecorationLine: 'underline', fontSize: 16, paddingVertical: 12 },
   title: { fontSize: 34, fontWeight: '700' },
   heading: { fontSize: 22, fontWeight: '700', marginTop: 9 },
@@ -1365,7 +1927,67 @@ const styles = StyleSheet.create({
     minHeight: 44,
     justifyContent: 'center',
   },
+  segmented: { gap: 2, borderRadius: 16, padding: 4 },
+  segment: { flexGrow: 1, flexBasis: 56, paddingHorizontal: 5 },
+  entryFields: { gap: 13 },
+  entryGroup: {
+    borderRadius: 22,
+    borderCurve: 'continuous',
+    overflow: 'hidden',
+  },
+  groupRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    minHeight: 56,
+  },
+  groupFieldBody: { flex: 1, minWidth: 0, gap: 2 },
+  groupValue: { fontSize: 16, fontWeight: '500' },
+  groupInput: { minHeight: 44, fontSize: 16, padding: 0 },
+  fieldMark: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fieldBadge: {
+    flexShrink: 1,
+    fontSize: 12,
+    paddingVertical: 3,
+    paddingHorizontal: 7,
+    borderRadius: 8,
+    overflow: 'hidden',
+  },
+  splitSwitch: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderRadius: 20,
+    borderCurve: 'continuous',
+    padding: 14,
+  },
+  entrySave: {
+    minHeight: 48,
+    borderRadius: 28,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    justifyContent: 'center',
+  },
   field: { gap: 5 },
+  choice: {
+    minHeight: 48,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  choiceLabel: { flex: 1, fontSize: 16, fontWeight: '600' },
+  picker: { padding: 16, gap: 12 },
   input: {
     minHeight: 46,
     borderRadius: 10,

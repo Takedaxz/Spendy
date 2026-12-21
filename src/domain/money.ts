@@ -1,8 +1,13 @@
 const maximumSatang = BigInt(Number.MAX_SAFE_INTEGER);
 
-export function formatSatang(amount: number): string {
-  const magnitude = BigInt(Math.abs(amount));
-  return `${amount < 0 ? '−' : ''}฿${Number(magnitude / 100n).toLocaleString('en-US')}.${(magnitude % 100n).toString().padStart(2, '0')}`;
+export function formatSatang(amount: number | bigint): string {
+  const minor = BigInt(amount);
+  const magnitude = minor < 0n ? -minor : minor;
+  const whole = (magnitude / 100n)
+    .toString()
+    .replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const fraction = (magnitude % 100n).toString().padStart(2, '0');
+  return `${minor < 0n ? '−' : ''}฿${whole}.${fraction}`;
 }
 
 export function toSafeSatang(amount: bigint): number {

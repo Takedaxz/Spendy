@@ -14,7 +14,11 @@ import {
   subscriptionSummary,
   type Currency,
 } from '../src/domain/tracking';
-import { loadTracking, type TrackingSnapshot } from '../src/services/tracking';
+import {
+  latestWorkbookValuation,
+  loadTracking,
+  type TrackingSnapshot,
+} from '../src/services/tracking';
 import {
   Action,
   Heading,
@@ -102,15 +106,17 @@ function Summary({
 function Status({
   label,
   attention = false,
+  warning = false,
 }: {
   label: string;
   attention?: boolean;
+  warning?: boolean;
 }): ReactElement {
   const color = usePalette();
   return (
     <Text
       style={{
-        color: attention ? color.spend : color.muted,
+        color: warning ? color.warning : attention ? color.spend : color.muted,
         fontSize: 14,
         fontWeight: '600',
         flexShrink: 1,
@@ -148,6 +154,23 @@ function SubscriptionOverview({
     ({ result }) =>
       result.days !== null && result.days >= 0 && result.days <= 7,
   ).length;
+  const undated = active.filter(({ result }) => result.days === null);
+  const groups = [
+    {
+      title: 'Overdue',
+      entries: active.filter(
+        ({ result }) => result.days !== null && result.days < 0,
+      ),
+    },
+    {
+      title: 'Upcoming',
+      entries: active.filter(
+        ({ result }) => result.days !== null && result.days >= 0,
+      ),
+    },
+    { title: 'Date needed', entries: undated },
+    { title: 'Paused and cancelled', entries: inactive },
+  ];
 
   return (
     <>
@@ -156,91 +179,108 @@ function SubscriptionOverview({
         amount={money('THB', monthly)}
         detail={
           active.length
-            ? `${overdue} overdue · ${dueSoon} due within 7 days`
+            ? [
+                `${active.length} active`,
+                overdue ? `${overdue} overdue` : '',
+                dueSoon ? `${dueSoon} due within 7 days` : '',
+                undated.length ? `${undated.length} need a date` : '',
+              ]
+                .filter(Boolean)
+                .join(' · ')
             : 'No active subscriptions'
         }
       />
-      <View style={styles.section}>
-        <View style={[styles.actions, { justifyContent: 'space-between' }]}>
-          <Heading>Renewals</Heading>
-          <Action
-            label="Add subscription"
-            href={edit('subscription')}
-            primary
-          />
-        </View>
-        {!records.length && (
-          <Panel>
-            <Notice>
-              Add a recurring charge to see its next renewal and monthly
-              estimate.
-            </Notice>
-          </Panel>
-        )}
-        {[...active, ...inactive].map(({ item, result }) => {
-          const current = item.status === 'active';
-          const label = !current
-            ? item.status === 'paused'
-              ? 'Paused'
-              : 'Cancelled'
-            : result.days === null
-              ? 'Date needed'
-              : result.days < 0
-                ? 'Overdue'
-                : result.days === 0
-                  ? 'Due today'
-                  : result.days <= 7
-                    ? `Due in ${result.days}d`
-                    : 'Upcoming';
-          return (
-            <Panel key={item.id} style={{ gap: 6 }}>
-              <Row
-                title={item.name}
-                subtitle={
-                  cycles[item.cycle].label +
-                  ' · ' +
-                  item.currency +
-                  ' ' +
-                  item.amount
-                }
-                minor={result.monthlyMinor}
-                href={edit('subscription', { id: item.id })}
-              />
-              <View
-                style={[styles.actions, { justifyContent: 'space-between' }]}
-              >
-                <Status
-                  label={label}
-                  attention={
-                    current && result.days !== null && result.days <= 7
-                  }
-                />
-                <Text
-                  style={{ color: color.muted, fontSize: 14, flexShrink: 1 }}
-                >
-                  {current
-                    ? result.next
-                      ? `Renews ${dateLabel(result.next)}`
-                      : 'Set a renewal date'
-                    : 'Monthly estimate shown'}
-                </Text>
-              </View>
-              {result.last && (
-                <Row
-                  title="Last matched payment"
-                  subtitle={dateLabel(result.last.local_date)}
-                  minor={result.last.amount_minor}
-                  separated
-                  href={{
-                    pathname: '/transaction/[id]',
-                    params: { id: result.last.id },
-                  }}
-                />
-              )}
-            </Panel>
-          );
-        })}
+      <View style={styles.actions}>
+        <Action label="Add subscription" href={edit('subscription')} primary />
       </View>
+      {!records.length && (
+        <Panel>
+          <Notice>
+            Add a recurring charge to see its next renewal and monthly estimate.
+          </Notice>
+        </Panel>
+      )}
+      {groups
+        .filter(({ entries }) => entries.length > 0)
+        .map(({ title, entries }) => (
+          <View key={title} style={styles.section}>
+            <Heading>{title}</Heading>
+            {entries.map(({ item, result }) => {
+              const current = item.status === 'active';
+              const label = !current
+                ? item.status === 'paused'
+                  ? 'Paused'
+                  : 'Cancelled'
+                : result.days === null
+                  ? 'Set a renewal date'
+                  : result.days < 0
+                    ? 'Overdue'
+                    : result.days === 0
+                      ? 'Due today'
+                      : result.days <= 7
+                        ? `Due in ${result.days}d`
+                        : 'Upcoming';
+              return (
+                <Panel key={item.id} style={{ gap: 6 }}>
+                  <Row
+                    title={item.name}
+                    subtitle={
+                      cycles[item.cycle].label +
+                      ' · ' +
+                      item.currency +
+                      ' ' +
+                      item.amount
+                    }
+                    href={edit('subscription', { id: item.id })}
+                  />
+                  <View
+                    style={[
+                      styles.actions,
+                      { justifyContent: 'space-between' },
+                    ]}
+                  >
+                    <Status
+                      label={label}
+                      attention={
+                        current && result.days !== null && result.days < 0
+                      }
+                      warning={current && result.days === null}
+                    />
+                    {current && result.next && (
+                      <Text
+                        style={{
+                          color: color.muted,
+                          fontSize: 14,
+                          flexShrink: 1,
+                        }}
+                      >
+                        {dateLabel(result.next)}
+                      </Text>
+                    )}
+                  </View>
+                  {(item.currency !== 'THB' || item.cycle !== 'monthly') && (
+                    <Notice>
+                      Estimated {money('THB', BigInt(result.monthlyMinor))} per
+                      month
+                    </Notice>
+                  )}
+                  {result.last && (
+                    <Row
+                      title="Last matched payment"
+                      subtitle={dateLabel(result.last.local_date)}
+                      minor={result.last.amount_minor}
+                      separated
+                      href={{
+                        pathname: '/transaction/[id]',
+                        params: { id: result.last.id },
+                      }}
+                    />
+                  )}
+                </Panel>
+              );
+            })}
+          </View>
+        ))}
     </>
   );
 }
@@ -251,6 +291,7 @@ function InvestmentOverview({
   snapshot: TrackingSnapshot;
 }): ReactElement {
   const [showAll, setShowAll] = useState(false);
+  const [source, setSource] = useState<'workbook' | 'trades'>();
   const color = usePalette();
   const quotes = new Map(
     snapshot.quotes.map((quote) => [
@@ -281,21 +322,75 @@ function InvestmentOverview({
     { value: 0n, realized: 0n, unrealized: 0n, missing: 0, priced: 0 },
   );
   const recent = [...snapshot.trades].reverse();
+  const workbook = latestWorkbookValuation(snapshot.workbookHoldings);
+  const showWorkbook = Boolean(
+    workbook && (source ?? 'workbook') === 'workbook',
+  );
 
   return (
     <>
-      <Summary
-        label="Market value"
-        amount={totals.priced ? money('THB', totals.value) : '—'}
-        detail={
-          totals.missing
-            ? `${totals.missing} holdings need a market price`
-            : totals.priced
-              ? 'Based on your manual prices and rates'
-              : 'Set a market price to see your portfolio value'
-        }
-      />
-      {positions.length > 0 && (
+      {workbook && (
+        <View style={styles.actions}>
+          <Action
+            label="Workbook positions"
+            primary={showWorkbook}
+            onPress={() => setSource('workbook')}
+          />
+          <Action
+            label="Spendy trades"
+            primary={!showWorkbook}
+            onPress={() => setSource('trades')}
+          />
+        </View>
+      )}
+      {showWorkbook && workbook ? (
+        <Summary
+          label="Workbook market value"
+          amount={money('THB', workbook.value)}
+          detail={`Positions dated ${dateLabel(workbook.date)}`}
+        />
+      ) : (
+        <Summary
+          label={workbook ? 'Tracked market value' : 'Market value'}
+          amount={totals.priced ? money('THB', totals.value) : '—'}
+          detail={
+            totals.missing
+              ? `${totals.missing} holdings need a market price`
+              : totals.priced
+                ? 'Based on your manual prices and rates'
+                : 'Record a trade and set a market price to see your portfolio value'
+          }
+        />
+      )}
+      <View style={styles.actions}>
+        <Action label="Record trade" href={edit('trade')} primary />
+      </View>
+      {showWorkbook && (
+        <View style={styles.section}>
+          <Heading>Workbook positions</Heading>
+          <Notice>Values as recorded in your workbook.</Notice>
+          {snapshot.workbookHoldings.map((position) => (
+            <Panel key={position.id} style={{ gap: 6 }}>
+              <Row
+                title={position.symbol}
+                subtitle={`${position.name} · ${dateLabel(position.as_of)}`}
+                minor={position.thb_value_minor}
+              />
+              <Notice>
+                Cost ·{' '}
+                {money(position.currency, BigInt(position.native_cost_minor))}
+              </Notice>
+              <Notice>
+                Unrealized ·{' '}
+                {money('THB', BigInt(position.thb_unrealized_minor))}
+                {' · Realized · '}
+                {money('THB', BigInt(position.thb_realized_minor))}
+              </Notice>
+            </Panel>
+          ))}
+        </View>
+      )}
+      {!showWorkbook && positions.length > 0 && (
         <Panel style={{ gap: 4 }}>
           <Notice>
             Realized gain or loss · {money('THB', totals.realized)}
@@ -307,109 +402,71 @@ function InvestmentOverview({
           )}
         </Panel>
       )}
-      <View style={styles.section}>
-        <View style={[styles.actions, { justifyContent: 'space-between' }]}>
-          <Heading>Holdings</Heading>
-          <Action label="Record trade" href={edit('trade')} primary />
-        </View>
-        {!positions.length && (
-          <Panel>
-            <Notice>
-              Record a buy or sell to start tracking your portfolio.
-            </Notice>
-          </Panel>
-        )}
-        {positions.map(({ holding, quote, value }) => {
-          const nativeValue = quote
-            ? nativeHoldingValue(holding, quote)
-            : undefined;
-          return (
-            <Panel
-              key={JSON.stringify([
-                holding.portfolio,
-                holding.symbol,
-                holding.currency,
-              ])}
-              style={{ gap: 8 }}
-            >
-              <Row
-                title={holding.symbol}
-                subtitle={`${holding.portfolio} · ${quantityLabel(holding.quantity)} units`}
-                {...(value === undefined ? {} : { minor: value })}
-              />
-              <Notice>
-                Avg cost · {holding.currency} {averageNativeCost(holding)}
-              </Notice>
-              <Notice>
-                Cost basis · {money('THB', holding.thbCost)} ·{' '}
-                {money(holding.currency, holding.nativeCost)}
-              </Notice>
-              <Notice>
-                Realized · {money('THB', holding.realized)} ·{' '}
-                {money(holding.currency, holding.nativeRealized)}
-              </Notice>
-              {quote && value !== undefined && nativeValue !== undefined ? (
-                <>
-                  <Notice>
-                    Unrealized · {money('THB', BigInt(value) - holding.thbCost)}{' '}
-                    ·{' '}
-                    {money(
-                      holding.currency,
-                      BigInt(nativeValue) - holding.nativeCost,
-                    )}
-                  </Notice>
-                  <Text style={{ color: color.muted, fontSize: 13 }}>
-                    Price {holding.currency} {quote.price} ·{' '}
-                    {dateLabel(quote.date)}
-                  </Text>
-                </>
-              ) : (
-                <Status label="Price needed" attention />
-              )}
-              <View style={styles.actions}>
-                <Action
-                  label={quote ? 'Update price' : 'Set price'}
-                  href={edit('quote', {
-                    symbol: holding.symbol,
-                    currency: holding.currency,
-                  })}
-                />
-              </View>
-            </Panel>
-          );
-        })}
-      </View>
-      {snapshot.workbookHoldings.length > 0 && (
+      {!showWorkbook && positions.length > 0 && (
         <View style={styles.section}>
-          <Heading>Workbook positions</Heading>
-          <Notice>
-            Statement values from the workbook. These snapshots have no share
-            counts or trade history.
-          </Notice>
-          <Panel style={{ gap: 0 }}>
-            {snapshot.workbookHoldings.map((position, index) => (
-              <View key={position.id}>
+          <Heading>Tracked holdings</Heading>
+          {positions.map(({ holding, quote, value }) => {
+            const nativeValue = quote
+              ? nativeHoldingValue(holding, quote)
+              : undefined;
+            return (
+              <Panel
+                key={JSON.stringify([
+                  holding.portfolio,
+                  holding.symbol,
+                  holding.currency,
+                ])}
+                style={{ gap: 8 }}
+              >
                 <Row
-                  title={position.symbol + ' · ' + position.name}
-                  subtitle={'Snapshot · ' + dateLabel(position.as_of)}
-                  minor={position.thb_value_minor}
-                  separated={index > 0}
+                  title={holding.symbol}
+                  subtitle={`${holding.portfolio} · ${quantityLabel(holding.quantity)} units`}
+                  {...(value === undefined ? {} : { minor: value })}
                 />
                 <Notice>
-                  Cost ·{' '}
-                  {money(position.currency, BigInt(position.native_cost_minor))}
+                  Avg cost · {holding.currency} {averageNativeCost(holding)}
                 </Notice>
                 <Notice>
-                  Unrealized ·{' '}
-                  {money('THB', BigInt(position.thb_unrealized_minor))} ·
-                  Realized · {money('THB', BigInt(position.thb_realized_minor))}
+                  Cost basis · {money('THB', holding.thbCost)} ·{' '}
+                  {money(holding.currency, holding.nativeCost)}
                 </Notice>
-              </View>
-            ))}
-          </Panel>
+                <Notice>
+                  Realized · {money('THB', holding.realized)} ·{' '}
+                  {money(holding.currency, holding.nativeRealized)}
+                </Notice>
+                {quote && value !== undefined && nativeValue !== undefined ? (
+                  <>
+                    <Notice>
+                      Unrealized ·{' '}
+                      {money('THB', BigInt(value) - holding.thbCost)} ·{' '}
+                      {money(
+                        holding.currency,
+                        BigInt(nativeValue) - holding.nativeCost,
+                      )}
+                    </Notice>
+                    <Text style={{ color: color.muted, fontSize: 13 }}>
+                      Price {holding.currency} {quote.price} ·{' '}
+                      {dateLabel(quote.date)}
+                    </Text>
+                  </>
+                ) : (
+                  <Status label="Price needed" warning />
+                )}
+                <View style={styles.actions}>
+                  <Action
+                    label={quote ? 'Update price' : 'Set price'}
+                    href={edit('quote', {
+                      symbol: holding.symbol,
+                      currency: holding.currency,
+                    })}
+                  />
+                </View>
+              </Panel>
+            );
+          })}
         </View>
       )}
-      {recent.length > 0 && (
+      {!showWorkbook && recent.length > 0 && (
         <View style={styles.section}>
           <Heading>Trade history</Heading>
           <Panel style={{ gap: 0 }}>

@@ -1,4 +1,10 @@
-import { useRef, useState, type ReactElement } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type ReactElement,
+} from 'react';
 import { Text, View } from 'react-native';
 import { phaseZeroNative } from '../src/services/phase-zero/native';
 import { useAppLock, useRevealAppContent } from '../src/ui/app-lock';
@@ -18,17 +24,18 @@ export default function UnlockScreen(): ReactElement {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const running = useRef(false);
+  const lastAutoAttempt = useRef<number | undefined>(undefined);
   useRevealAppContent(
     ready && state?.unlocked === 0 ? state.revision : undefined,
   );
 
-  async function unlock(): Promise<void> {
+  async function unlock(automatically: boolean): Promise<void> {
     if (running.current) return;
     running.current = true;
     setBusy(true);
-    setMessage('');
+    if (!automatically) setMessage('');
     try {
-      const result = await phaseZeroNative().authenticateApp();
+      const result = await phaseZeroNative().authenticateApp(automatically);
       if (result === 'passcodeRequired') {
         setMessage('Set an iPhone passcode in Settings to unlock Spendy.');
       } else if (result === 'unavailable') {
@@ -44,6 +51,21 @@ export default function UnlockScreen(): ReactElement {
     }
   }
 
+  const autoUnlock = useEffectEvent(() => void unlock(true));
+  const autoRevision =
+    state?.autoAuthenticate === 1 ? state.revision : undefined;
+  useEffect(() => {
+    if (
+      !ready ||
+      busy ||
+      autoRevision === undefined ||
+      lastAutoAttempt.current === autoRevision
+    )
+      return;
+    lastAutoAttempt.current = autoRevision;
+    autoUnlock();
+  }, [ready, autoRevision, busy]);
+
   return (
     <Screen tab>
       <View onLayout={() => setReady(true)} style={{ marginTop: 40, gap: 18 }}>
@@ -57,7 +79,7 @@ export default function UnlockScreen(): ReactElement {
             label={busy ? 'Verifying…' : 'Unlock Spendy'}
             primary
             disabled={busy || !state}
-            onPress={() => void unlock()}
+            onPress={() => void unlock(false)}
           />
           {unavailable || message ? (
             <Text accessibilityLiveRegion="polite" style={{ color: muted }}>

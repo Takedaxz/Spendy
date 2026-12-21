@@ -3,10 +3,26 @@ import Foundation
 import Security
 import UserNotifications
 
+enum SpendyAppearance: String, Enumerable {
+    case light
+    case dark
+}
+
 public final class PhaseZeroModule: Module {
+    private static let appearancePreference = "spendy.appearance"
+
     public func definition() -> ModuleDefinition {
         Name("SpendyPhaseZero")
         Events("appLockChanged")
+
+        Function("getAppearancePreference") { () -> String? in
+            let value = UserDefaults.standard.string(forKey: Self.appearancePreference)
+            return value.flatMap(SpendyAppearance.init(rawValue:))?.rawValue
+        }
+
+        Function("setAppearancePreference") { (appearance: SpendyAppearance) in
+            UserDefaults.standard.set(appearance.rawValue, forKey: Self.appearancePreference)
+        }
 
         AsyncFunction("getAppLockState") { [weak self] () async -> [String: Int] in
             await MainActor.run { [weak self] in
@@ -18,8 +34,8 @@ public final class PhaseZeroModule: Module {
             }
         }
 
-        AsyncFunction("authenticateApp") { () async -> String in
-            await InteractivePrivacy.shared.authenticate()
+        AsyncFunction("authenticateApp") { (automatically: Bool) async -> String in
+            await InteractivePrivacy.shared.authenticate(automatically: automatically)
         }
 
         AsyncFunction("revealAppContent") { (revision: Int) async in

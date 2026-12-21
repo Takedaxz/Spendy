@@ -9,7 +9,17 @@ import {
   reverseJournal,
   summarizeLedger,
 } from '../../src/domain/ledger.ts';
-import { parseBaht } from '../../src/domain/money.ts';
+import { formatSatang, parseBaht } from '../../src/domain/money.ts';
+
+test('format baht exactly for individual balances and account totals', () => {
+  assert.equal(formatSatang(0), '฿0.00');
+  assert.equal(formatSatang(-1), '−฿0.01');
+  assert.equal(formatSatang(123_456), '฿1,234.56');
+  assert.equal(
+    formatSatang(90_071_992_547_409_123n),
+    '฿900,719,925,474,091.23',
+  );
+});
 
 test('parse decimal baht exactly into safe integer satang', () => {
   assert.equal(parseBaht('0'), 0);

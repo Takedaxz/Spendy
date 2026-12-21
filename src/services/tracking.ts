@@ -18,6 +18,21 @@ export function loadTracking(): Promise<TrackingSnapshot> {
   return withLedger(readTracking);
 }
 
+export function latestWorkbookValuation(
+  holdings: TrackingSnapshot['workbookHoldings'],
+): { date: string; value: bigint } | undefined {
+  let date = '';
+  let value = 0n;
+  for (const holding of holdings) {
+    if (holding.as_of > date) {
+      date = holding.as_of;
+      value = 0n;
+    }
+    if (holding.as_of === date) value += BigInt(holding.thb_value_minor);
+  }
+  return date ? { date, value } : undefined;
+}
+
 export async function saveSubscription(
   value: Omit<Subscription, 'id'> & { id?: string },
 ): Promise<TrackingSnapshot> {

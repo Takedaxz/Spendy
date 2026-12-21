@@ -37,6 +37,7 @@ export default function AIScreen(): ReactElement {
   const ledger = useLedger();
   const [configuration, setConfiguration] = useState<Configuration>();
   const [question, setQuestion] = useState('');
+  const [showSharedData, setShowSharedData] = useState(false);
   const [answer, setAnswer] = useState<GeminiAnswer>();
   const [answerQuestion, setAnswerQuestion] = useState('');
   const [busy, setBusy] = useState<'question'>();
@@ -162,50 +163,66 @@ export default function AIScreen(): ReactElement {
       {report && (
         <>
           <View style={styles.section}>
-            <Heading>Totals available to share</Heading>
+            <View style={[styles.actions, { justifyContent: 'space-between' }]}>
+              <Heading>Data sent to Gemini</Heading>
+              <Action
+                label={showSharedData ? 'Hide totals' : 'Show totals'}
+                onPress={() => setShowSharedData((visible) => !visible)}
+              />
+            </View>
             <Notice>
-              Bangkok dates through {report.asOf}. The latest month may be
-              incomplete.
+              The report contains monthly totals. Individual transactions,
+              merchant names, and account IDs stay in Spendy.
             </Notice>
-            {report.periods.map((period) => {
-              const max = period.categories.reduce(
-                (largest, row) =>
-                  Math.max(largest, Math.abs(row.netSpendingSatang)),
-                1,
-              );
-              return (
-                <Panel key={period.month} style={{ gap: 5 }}>
-                  <Heading>{monthLabel(period.month)}</Heading>
-                  <Row title="Income" minor={period.incomeSatang} />
-                  <Row title="Net spending" minor={period.netSpendingSatang} />
-                  {period.categories.map((category) => (
-                    <View key={category.label}>
-                      <Row
-                        title={category.label}
-                        minor={category.netSpendingSatang}
-                      />
-                      <View
-                        accessible={false}
-                        style={{
-                          height: 4,
-                          backgroundColor: color.line,
-                          borderRadius: 2,
-                        }}
-                      >
-                        <View
-                          style={{
-                            backgroundColor: color.spend,
-                            borderRadius: 2,
-                            height: 4,
-                            width: `${(Math.abs(category.netSpendingSatang) / max) * 100}%`,
-                          }}
+            {showSharedData && (
+              <Notice>
+                Bangkok dates through {report.asOf}. The latest month may be
+                incomplete.
+              </Notice>
+            )}
+            {showSharedData &&
+              report.periods.map((period) => {
+                const max = period.categories.reduce(
+                  (largest, row) =>
+                    Math.max(largest, Math.abs(row.netSpendingSatang)),
+                  1,
+                );
+                return (
+                  <Panel key={period.month} style={{ gap: 5 }}>
+                    <Heading>{monthLabel(period.month)}</Heading>
+                    <Row title="Income" minor={period.incomeSatang} />
+                    <Row
+                      title="Net spending"
+                      minor={period.netSpendingSatang}
+                    />
+                    {period.categories.map((category) => (
+                      <View key={category.label}>
+                        <Row
+                          title={category.label}
+                          minor={category.netSpendingSatang}
                         />
+                        <View
+                          accessible={false}
+                          style={{
+                            height: 4,
+                            backgroundColor: color.line,
+                            borderRadius: 2,
+                          }}
+                        >
+                          <View
+                            style={{
+                              backgroundColor: color.spend,
+                              borderRadius: 2,
+                              height: 4,
+                              width: `${(Math.abs(category.netSpendingSatang) / max) * 100}%`,
+                            }}
+                          />
+                        </View>
                       </View>
-                    </View>
-                  ))}
-                </Panel>
-              );
-            })}
+                    ))}
+                  </Panel>
+                );
+              })}
           </View>
           <Panel>
             <Heading>Ask a question</Heading>
@@ -239,24 +256,27 @@ export default function AIScreen(): ReactElement {
                 { minHeight: 80, paddingTop: 12, textAlignVertical: 'top' },
               ]}
             />
-            <Action
-              label="Send to Gemini"
-              primary
-              disabled={
-                !!busy ||
-                !configured ||
-                !configuration?.model ||
-                !question.trim()
-              }
-              onPress={ask}
-            />
+            {liveRequest ? (
+              <Action label="Stop request" onPress={stop} />
+            ) : (
+              <Action
+                label="Send to Gemini"
+                primary
+                disabled={
+                  !!busy ||
+                  !configured ||
+                  !configuration?.model ||
+                  !question.trim()
+                }
+                onPress={ask}
+              />
+            )}
           </Panel>
         </>
       )}
       {ledger.snapshot && !ledger.error && !report && (
         <Notice>The totals exceed the supported range for this report.</Notice>
       )}
-      {liveRequest && <Action label="Stop request" onPress={stop} />}
       {busy || status ? (
         <Text accessibilityLiveRegion="polite" style={{ color: color.muted }}>
           {status || 'Working…'}

@@ -42,6 +42,7 @@ import {
   filterActivity,
   monthSummary,
   reportingMonth,
+  sixMonthTrend,
 } from '../../src/services/ledger-views.ts';
 import {
   ledgerMigrationV2,
@@ -279,6 +280,18 @@ test('monthly insights and activity agree across a Bangkok month boundary and a 
       ['refund'],
     );
     assert.equal(refunded.summary.balances.get('cash'), 40000);
+    const trend = sixMonthTrend(refunded, new Date(now), 0);
+    assert.deepEqual(
+      trend.map(({ month, spendingMinor }) => [month, spendingMinor]),
+      [
+        ['2026-07', 0],
+        ['2026-08', 0],
+        ['2026-09', 0],
+        ['2026-10', 0],
+        ['2026-11', 12000],
+        ['2026-12', -2000],
+      ],
+    );
   } finally {
     database.close();
   }

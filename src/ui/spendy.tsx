@@ -8,6 +8,7 @@ import {
   Text,
   View,
   useColorScheme,
+  type ColorValue,
   type ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -19,54 +20,67 @@ export function usePalette() {
   const dark = useColorScheme() === 'dark';
   return dark
     ? {
-        canvas: '#151C19',
-        panel: '#232F29',
-        ink: '#F3F7F1',
-        muted: '#B5CABD',
-        accent: '#C0F0A4',
-        onAccent: '#132B16',
-        hero: '#293E33',
-        heroText: '#F0F8EA',
-        heroMuted: '#C2DBCD',
-        line: '#3D5045',
-        spend: '#F6C985',
+        canvas: '#000000',
+        panel: '#1C1C1E',
+        ink: '#F9FAFB',
+        muted: '#9CA3AF',
+        accent: '#409CFF',
+        action: '#0064D5',
+        onAccent: '#111827',
+        hero: '#1C1C1E',
+        heroText: '#F9FAFB',
+        heroMuted: '#9CA3AF',
+        line: '#38383A',
+        positive: '#34D399',
+        spend: '#F87171',
+        warning: '#FBBF24',
       }
     : {
-        canvas: '#F4F5ED',
-        panel: '#FEFFF9',
-        ink: '#1A2920',
-        muted: '#526559',
-        accent: '#275D38',
+        canvas: '#F2F2F7',
+        panel: '#FFFFFF',
+        ink: '#111827',
+        muted: '#646D7B',
+        accent: '#3D598E',
+        action: '#3D598E',
         onAccent: '#FFFFFF',
-        hero: '#193B2C',
-        heroText: '#F0F8EA',
-        heroMuted: '#C2DBCD',
-        line: '#DCE5DB',
-        spend: '#9B5928',
+        hero: '#FFFFFF',
+        heroText: '#111827',
+        heroMuted: '#646D7B',
+        line: '#E1E4EA',
+        positive: '#007D55',
+        spend: '#C03C4D',
+        warning: '#805629',
       };
 }
 
 export function Screen({
   children,
   tab = false,
+  backgroundColor,
+  contentStyle,
 }: {
   children: ReactNode;
   tab?: boolean;
+  backgroundColor?: ColorValue;
+  contentStyle?: ViewStyle;
 }): ReactElement {
   const { canvas } = usePalette();
   const content = (
     <ScrollView
-      style={{ backgroundColor: canvas }}
+      style={{ backgroundColor: backgroundColor ?? canvas }}
       contentInsetAdjustmentBehavior="automatic"
       keyboardShouldPersistTaps="handled"
       automaticallyAdjustKeyboardInsets
-      contentContainerStyle={styles.page}
+      contentContainerStyle={[styles.page, contentStyle]}
     >
       {children}
     </ScrollView>
   );
   return tab ? (
-    <SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: canvas }}>
+    <SafeAreaView
+      edges={['top']}
+      style={{ flex: 1, backgroundColor: backgroundColor ?? canvas }}
+    >
       {content}
     </SafeAreaView>
   ) : (
@@ -128,11 +142,11 @@ export function Action({
       disabled={disabled}
       onPress={href ? () => router.navigate(href) : onPress}
       style={({ pressed }) => ({
-        backgroundColor: primary ? color.accent : color.panel,
+        backgroundColor: primary ? color.action : color.panel,
         opacity: pressed || disabled ? 0.65 : 1,
         paddingVertical: 11,
         paddingHorizontal: 16,
-        borderRadius: 15,
+        borderRadius: 12,
         borderCurve: 'continuous',
         minHeight: 46,
         justifyContent: 'center',
@@ -141,7 +155,7 @@ export function Action({
     >
       <Text
         style={{
-          color: primary ? color.onAccent : color.accent,
+          color: primary ? '#FFFFFF' : color.accent,
           fontSize: 16,
           fontWeight: '700',
           textAlign: 'center',
@@ -186,7 +200,7 @@ export function SettingsAction({
       style={({ pressed }) => ({
         minWidth: 44,
         minHeight: 44,
-        borderRadius: 14,
+        borderRadius: 12,
         borderCurve: 'continuous',
         padding: 8,
         justifyContent: 'center',
@@ -210,27 +224,30 @@ export function Money({
   hidden = false,
   large = false,
   inverse = false,
+  tone,
 }: {
-  minor: number;
+  minor: number | bigint;
   hidden?: boolean;
   large?: boolean;
   inverse?: boolean;
+  tone?: 'positive' | 'spend';
 }): ReactElement {
-  const { ink, heroText } = usePalette();
+  const color = usePalette();
   return (
     <Text
       selectable={!hidden}
       accessibilityLabel={hidden ? 'Amount hidden' : undefined}
       style={{
         flexShrink: 1,
-        color: inverse ? heroText : ink,
+        color:
+          !hidden && tone ? color[tone] : inverse ? color.heroText : color.ink,
         fontSize: large ? 40 : 17,
         fontWeight: '700',
         fontVariant: ['tabular-nums'],
         letterSpacing: large ? -1.7 : 0,
       }}
     >
-      {hidden ? '••••••' : formatSatang(minor)}
+      {hidden ? '฿••••••' : formatSatang(minor)}
     </Text>
   );
 }
@@ -242,18 +259,42 @@ export function Row({
   hidden,
   href,
   separated = false,
+  tone,
+  mark,
 }: {
   title: string;
   subtitle?: string;
-  minor?: number;
+  minor?: number | bigint;
   hidden?: boolean;
   href?: Href;
   separated?: boolean;
+  tone?: 'positive' | 'spend' | undefined;
+  mark?: string | undefined;
 }): ReactElement {
   const color = usePalette();
   const router = useRouter();
   const body = (
     <>
+      {mark && (
+        <View
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={[
+            styles.rowMark,
+            { backgroundColor: (tone ? color[tone] : color.accent) + '16' },
+          ]}
+        >
+          <Text
+            style={{
+              color: tone ? color[tone] : color.accent,
+              fontSize: 17,
+              fontWeight: '700',
+            }}
+          >
+            {mark}
+          </Text>
+        </View>
+      )}
       <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
         <Text style={{ color: color.ink, fontSize: 17, fontWeight: '600' }}>
           {title}
@@ -263,7 +304,11 @@ export function Row({
         ) : null}
       </View>
       {minor === undefined ? null : (
-        <Money minor={minor} hidden={hidden ?? false} />
+        <Money
+          minor={minor}
+          hidden={hidden ?? false}
+          {...(tone ? { tone } : {})}
+        />
       )}
       {href && (
         <Text
@@ -300,19 +345,49 @@ export function ActivityRow({
   entry,
   hidden = false,
   separated = false,
+  showDate = true,
+  details,
 }: {
   entry: LedgerEntry;
   hidden?: boolean;
   separated?: boolean;
+  showDate?: boolean;
+  details?: string | undefined;
 }): ReactElement {
   const label = transactionLabels[entry.kind];
+  const marks = {
+    expense: '↗',
+    income: '↙',
+    transfer: '↔',
+    cardPayment: '→',
+    refund: '↶',
+  };
+  const tone =
+    entry.kind === 'expense'
+      ? 'spend'
+      : entry.kind === 'income' || entry.kind === 'refund'
+        ? 'positive'
+        : undefined;
   return (
     <Row
       title={entry.merchant || entry.note || label}
-      subtitle={entry.local_date + ' · ' + label}
+      subtitle={[
+        showDate ? entry.local_date : '',
+        label,
+        details,
+        entry.replaces_id ? 'Edited' : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')}
       minor={entry.amount_minor}
       hidden={hidden}
       separated={separated}
+      tone={tone}
+      mark={
+        entry.kind in marks
+          ? marks[entry.kind as keyof typeof marks]
+          : undefined
+      }
       href={{ pathname: '/transaction/[id]', params: { id: entry.id } }}
     />
   );
@@ -339,8 +414,15 @@ export function LedgerStatus({
 }
 
 export const styles = StyleSheet.create({
-  page: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 26, gap: 22 },
-  panel: { borderRadius: 21, borderCurve: 'continuous', padding: 17, gap: 12 },
+  page: { paddingHorizontal: 16, paddingTop: 16, paddingBottom: 26, gap: 18 },
+  panel: { borderRadius: 16, borderCurve: 'continuous', padding: 16, gap: 12 },
+  rowMark: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   row: {
     minHeight: 55,
     paddingVertical: 9,

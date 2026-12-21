@@ -32,6 +32,8 @@ export default function AccountScreen(): ReactElement {
     snapshot && account
       ? filterActivity(snapshot, { accountId: account.id }).slice(0, 5)
       : [];
+  const checks =
+    snapshot?.observations.filter((item) => item.account_id === id) ?? [];
   return (
     <Screen>
       <Stack.Screen options={{ title: account?.name ?? 'Account' }} />
@@ -109,6 +111,34 @@ export default function AccountScreen(): ReactElement {
               />
             </Panel>
           </View>
+          {checks.length > 0 && (
+            <View style={styles.section}>
+              <Heading>Recent balance checks</Heading>
+              <Panel style={{ gap: 0 }}>
+                {checks.map((item, index) => (
+                  <Row
+                    key={item.id}
+                    title={
+                      item.adjustment_journal_id
+                        ? 'Balance adjustment'
+                        : 'Balances matched'
+                    }
+                    subtitle={item.reporting_date}
+                    minor={item.observed_minor}
+                    separated={index > 0}
+                    {...(item.adjustment_journal_id
+                      ? {
+                          href: {
+                            pathname: '/transaction/[id]',
+                            params: { id: item.adjustment_journal_id },
+                          } as const,
+                        }
+                      : { tone: 'positive' })}
+                  />
+                ))}
+              </Panel>
+            </View>
+          )}
         </>
       )}
     </Screen>
