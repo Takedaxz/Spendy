@@ -46,7 +46,13 @@ struct AppLockTests {
         policy.enterBackground(at: base)
         policy.becomeActive(at: base.advanced(by: .seconds(1)))
         precondition(!policy.unlocked && policy.canAutomaticallyAuthenticate)
-        precondition(AppLockPolicy(timeout: -1).timeout == AppLockPolicy.defaultTimeout)
+        var disabled = AppLockPolicy(timeout: AppLockPolicy.disabledTimeout)
+        precondition(disabled.timeout == -1 && disabled.isDisabled)
+        precondition(disabled.unlocked && !disabled.canAutomaticallyAuthenticate)
+        disabled.enterBackground(at: base)
+        disabled.becomeActive(at: base.advanced(by: .seconds(3600)))
+        precondition(disabled.unlocked && !disabled.canAutomaticallyAuthenticate)
+        precondition(AppLockPolicy(timeout: -2).timeout == AppLockPolicy.defaultTimeout)
         print("App lock policy tests passed.")
     }
 }

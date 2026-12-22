@@ -54,7 +54,7 @@ final class InteractivePrivacy: NSObject {
     }
 
     func requireAccess() throws {
-        guard active, policy.unlocked else { throw InteractivePrivacyError.locked }
+        guard policy.unlocked, active || policy.isDisabled else { throw InteractivePrivacyError.locked }
     }
 
     func setTimeout(_ seconds: Int) throws {
@@ -117,11 +117,15 @@ final class InteractivePrivacy: NSObject {
 
     @objc private func sceneDeactivating(_ notification: Notification) {
         revision += 1
-        coverWindows()
+        if !policy.isDisabled {
+            coverWindows()
+        }
     }
 
     @objc private func sceneBackgrounded(_ notification: Notification) {
-        coverWindows()
+        if !policy.isDisabled {
+            coverWindows()
+        }
         let pending = auth
         auth = nil
         pending?.invalidate()

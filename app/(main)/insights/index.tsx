@@ -1,9 +1,16 @@
-import { Stack, useRouter } from 'expo-router';
+import { Stack } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useState, type ReactElement } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ComponentRef,
+  type ReactElement,
+} from 'react';
 import {
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -80,20 +87,35 @@ type DailyBucket = {
 const stackPaletteLight = ['#C03C4D', '#3D598E', '#B45309', '#0F766E'];
 const stackPaletteDark = ['#F87171', '#60A5FA', '#FBBF24', '#2DD4BF'];
 
+const fixedCategoryPattern =
+  /rent|mortgage|housing|insurance|tax|tuition|loan|installment|subscription|utilities|utility|ค่าเช่า|ประกัน|ผ่อน|ภาษี|ค่าเทอม/i;
+
 function DailySpendChart({
   month,
   buckets,
   series,
   selectedDay,
   onSelectDay,
+  coreOnly,
+  onToggleCore,
+  excludedTotal,
+  excludedNames,
+  initialFocusDay,
 }: {
   month: string;
   buckets: readonly DailyBucket[];
   series: readonly DailySeries[];
   selectedDay: number | null;
   onSelectDay: (day: number | null) => void;
+  coreOnly: boolean;
+  onToggleCore: (next: boolean) => void;
+  excludedTotal: number;
+  excludedNames: readonly string[];
+  initialFocusDay: number | null;
 }): ReactElement {
   const color = usePalette();
+  const dark = useColorScheme() === 'dark';
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const max = Math.max(0, ...buckets.map((bucket) => bucket.total));
   const total = buckets.reduce(
     (sum, bucket) => sum + Math.max(0, bucket.total),
@@ -110,14 +132,60 @@ function DailySpendChart({
       peakDay = index + 1;
     }
   });
-  const chartHeight = 104;
-  const selectedIndex =
+  const chartHeight = 128;
+  const colWidth = 24;
+  const colGap = 4;
+  const stepWidth = colWidth + colGap;
+  const smaValues = buckets.map((_, index) => {
+    let sum = 0;
+    let count = 0;
+    for (let i = index; i >= 0 && count < 7; i -= 1) {
+      const value = buckets[i]?.total ?? 0;
+      if (value > 0) {
+        sum += value;
+        count += 1;
+      }
+    }
+    return count > 0 ? sum / count : 0;
+  });
+
+  useEffect(() => {
+    if (initialFocusDay === null) {
+      scrollRef.current?.scrollTo({ x: 0, animated: false });
+      return;
+    }
+    const targetX = Math.max(0, (initialFocusDay - 8) * stepWidth);
+    const frame = requestAnimationFrame(() => {
+      scrollRef.current?.scrollTo({ x: targetX, animated: false });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [month, initialFocusDay, stepWidth]);
+  const avgBottom =
+    max > 0
+      ? Math.min(chartHeight - 2, Math.round((avg / max) * (chartHeight - 4)))
+      : 0;
+  const effectiveSelectedDay =
     selectedDay !== null && selectedDay >= 1 && selectedDay <= buckets.length
-      ? selectedDay - 1
-      : -1;
+      ? selectedDay
+      : null;
   const selectedBucket =
-    selectedIndex >= 0 ? (buckets[selectedIndex] ?? null) : null;
+    effectiveSelectedDay !== null
+      ? (buckets[effectiveSelectedDay - 1] ?? null)
+      : null;
   const monthShort = shortMonth.format(new Date(month + '-01T00:00:00Z'));
+
+  function stepDay(delta: number): void {
+    if (buckets.length === 0) return;
+    if (effectiveSelectedDay === null) {
+      onSelectDay(peakDay > 0 ? peakDay : 1);
+      return;
+    }
+    const next = Math.max(
+      1,
+      Math.min(buckets.length, effectiveSelectedDay + delta),
+    );
+    onSelectDay(next);
+  }
 
   return (
     <Panel style={styles.card}>
@@ -126,14 +194,53 @@ function DailySpendChart({
           accessibilityRole="header"
           style={[styles.sectionTitle, { color: color.ink }]}
         >
-          Daily Spend
+          {coreOnly ? 'Core Daily Spend' : 'Daily Spend'}
         </Text>
-        <Text style={[styles.caption, { color: color.muted }]}>
-          {selectedBucket !== null && selectedDay !== null
-            ? `${monthShort} ${selectedDay}: ${formatSatang(Math.max(0, selectedBucket.total))}`
-            : 'Tap a bar to inspect'}
-        </Text>
+        <View
+          style={[
+            styles.modeToggle,
+            { backgroundColor: dark ? '#2C2C2E' : '#F2F2F7' },
+          ]}
+        >
+          {(
+            [
+              { label: 'All', value: false },
+              { label: 'Core', value: true },
+            ] as const
+          ).map((option) => {
+            const active = coreOnly === option.value;
+            return (
+              <Pressable
+                key={option.label}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                onPress={() => onToggleCore(option.value)}
+                style={[
+                  styles.modePill,
+                  active && { backgroundColor: color.ink },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.modeLabel,
+                    { color: active ? color.panel : color.muted },
+                  ]}
+                >
+                  {option.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
       </View>
+
+      {coreOnly && excludedTotal > 0 && (
+        <Text style={[styles.caption, { color: color.muted }]}>
+          Excludes {formatSatang(excludedTotal)} fixed/one-off (
+          {excludedNames.slice(0, 2).join(', ')}
+          {excludedNames.length > 2 ? ` +${excludedNames.length - 2}` : ''})
+        </Text>
+      )}
 
       {series.length > 0 && max > 0 && (
         <View style={styles.legend}>
@@ -148,26 +255,56 @@ function DailySpendChart({
               </Text>
             </View>
           ))}
+          <View style={styles.legendItem}>
+            <View
+              accessible={false}
+              style={[
+                styles.smaLegendDot,
+                { backgroundColor: color.ink, borderColor: color.panel },
+              ]}
+            />
+            <Text style={[styles.caption, { color: color.muted }]}>7d SMA</Text>
+          </View>
         </View>
       )}
 
       {max === 0 ? (
-        <Notice>No daily spending recorded in this month.</Notice>
+        <Notice>No daily spending recorded in this view.</Notice>
       ) : (
-        <>
-          <View style={[styles.dailyBars, { height: chartHeight }]}>
+        <ScrollView
+          ref={scrollRef}
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.dailyScroll}
+        >
+          <View style={styles.dailyInner}>
+            <View
+              pointerEvents="none"
+              style={[
+                styles.avgLine,
+                {
+                  bottom: 24 + avgBottom,
+                  borderTopColor: dark ? '#9CA3AF88' : '#646D7B66',
+                },
+              ]}
+            />
             {buckets.map((bucket, index) => {
               const day = index + 1;
-              const isSelected = selectedDay === day;
-              const hasSelection = selectedDay !== null;
+              const isSelected = effectiveSelectedDay === day;
+              const hasSelection = effectiveSelectedDay !== null;
               const positive = Math.max(0, bucket.total);
               const totalHeight =
                 positive > 0
                   ? Math.max(
-                      4,
+                      6,
                       Math.round((positive / max) * (chartHeight - 4)),
                     )
-                  : 2;
+                  : 3;
+              const smaValue = smaValues[index] ?? 0;
+              const smaBottom = Math.min(
+                chartHeight - 4,
+                Math.max(0, Math.round((smaValue / max) * (chartHeight - 4))),
+              );
               const segments = series
                 .map((item) => ({
                   item,
@@ -183,83 +320,204 @@ function DailySpendChart({
                   key={day}
                   accessibilityRole="button"
                   accessibilityState={{ selected: isSelected }}
-                  accessibilityLabel={`${monthShort} ${day}, ${formatSatang(positive)}`}
+                  accessibilityLabel={`${monthShort} ${day}, ${formatSatang(positive)}, 7-day average ${formatSatang(Math.round(smaValue))}`}
                   onPress={() => onSelectDay(isSelected ? null : day)}
-                  style={styles.dailyBarTouch}
+                  style={styles.dailyCol}
                 >
-                  {positive === 0 || segments.length === 0 || segSum <= 0 ? (
-                    <View
+                  <View style={[styles.dailyBarArea, { height: chartHeight }]}>
+                    {positive === 0 || segments.length === 0 || segSum <= 0 ? (
+                      <View
+                        style={[
+                          styles.dailyBarWide,
+                          { height: 3, backgroundColor: color.line },
+                        ]}
+                      />
+                    ) : (
+                      <View
+                        style={[
+                          styles.stackBarWide,
+                          {
+                            height: totalHeight,
+                            opacity: hasSelection && !isSelected ? 0.32 : 1,
+                          },
+                        ]}
+                      >
+                        {segments.map(({ item, amount }) => (
+                          <View
+                            key={item.id}
+                            style={{
+                              flex: amount,
+                              backgroundColor: item.color,
+                              width: '100%',
+                            }}
+                          />
+                        ))}
+                      </View>
+                    )}
+                    {smaValue > 0 && (
+                      <View
+                        pointerEvents="none"
+                        style={[
+                          styles.smaDot,
+                          {
+                            bottom: smaBottom - 3,
+                            backgroundColor: color.ink,
+                            borderColor: color.panel,
+                            opacity: hasSelection && !isSelected ? 0.45 : 1,
+                          },
+                        ]}
+                      />
+                    )}
+                  </View>
+                  <View
+                    style={[
+                      styles.dayLabelWrap,
+                      isSelected && { backgroundColor: color.ink },
+                    ]}
+                  >
+                    <Text
                       style={[
-                        styles.dailyBar,
+                        styles.axisLabel,
                         {
-                          height: 2,
-                          backgroundColor: color.line,
-                        },
-                      ]}
-                    />
-                  ) : (
-                    <View
-                      style={[
-                        styles.stackBar,
-                        {
-                          height: totalHeight,
-                          opacity: hasSelection && !isSelected ? 0.35 : 1,
+                          color: isSelected ? color.panel : color.muted,
+                          fontWeight: isSelected ? '700' : '400',
                         },
                       ]}
                     >
-                      {segments.map(({ item, amount }) => (
-                        <View
-                          key={item.id}
-                          style={{
-                            flex: amount,
-                            backgroundColor: item.color,
-                            width: '100%',
-                          }}
-                        />
-                      ))}
-                    </View>
-                  )}
+                      {day}
+                    </Text>
+                  </View>
                 </Pressable>
               );
             })}
+            {buckets.slice(0, -1).map((_, index) => {
+              const y1 = Math.min(
+                chartHeight - 4,
+                Math.max(
+                  0,
+                  Math.round(
+                    ((smaValues[index] ?? 0) / max) * (chartHeight - 4),
+                  ),
+                ),
+              );
+              const y2 = Math.min(
+                chartHeight - 4,
+                Math.max(
+                  0,
+                  Math.round(
+                    ((smaValues[index + 1] ?? 0) / max) * (chartHeight - 4),
+                  ),
+                ),
+              );
+              if (y1 === 0 && y2 === 0) return null;
+              const dx = stepWidth;
+              const dy = y1 - y2;
+              const length = Math.hypot(dx, dy);
+              const angle = Math.atan2(dy, dx);
+              const midX = colWidth / 2 + index * stepWidth + dx / 2;
+              const midBottom = 24 + (y1 + y2) / 2;
+              return (
+                <View
+                  key={`sma-seg-${index}`}
+                  pointerEvents="none"
+                  style={[
+                    styles.smaSegment,
+                    {
+                      width: length,
+                      left: midX - length / 2,
+                      bottom: midBottom - 1,
+                      backgroundColor: color.ink,
+                      opacity: 0.72,
+                      transform: [{ rotate: `${angle}rad` }],
+                    },
+                  ]}
+                />
+              );
+            })}
           </View>
-          <View style={styles.dailyAxis}>
-            <Text style={[styles.axisLabel, { color: color.muted }]}>1</Text>
-            <Text style={[styles.axisLabel, { color: color.muted }]}>
-              {Math.ceil(buckets.length / 2)}
-            </Text>
-            <Text style={[styles.axisLabel, { color: color.muted }]}>
-              {buckets.length}
-            </Text>
-          </View>
-        </>
+        </ScrollView>
       )}
 
-      {selectedBucket && selectedDay !== null && selectedBucket.total > 0 && (
-        <View style={[styles.dayBreakdown, { borderTopColor: color.line }]}>
-          {series
-            .map((item) => ({
-              item,
-              amount: Math.max(0, selectedBucket.bySeries.get(item.id) ?? 0),
-            }))
-            .filter(({ amount }) => amount > 0)
-            .sort((a, b) => b.amount - a.amount)
-            .map(({ item, amount }) => (
-              <View key={item.id} style={styles.dayBreakdownRow}>
-                <View style={styles.legendItem}>
-                  <View
-                    accessible={false}
-                    style={[styles.dot, { backgroundColor: item.color }]}
-                  />
-                  <Text style={[styles.caption, { color: color.ink }]}>
-                    {item.label}
-                  </Text>
-                </View>
-                <InsightMoney minor={amount} />
-              </View>
-            ))}
+      {max > 0 && (
+        <View style={[styles.stepperRow, { borderTopColor: color.line }]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Previous day"
+            onPress={() => stepDay(-1)}
+            style={({ pressed }) => [
+              styles.stepBtn,
+              {
+                backgroundColor: dark ? '#2C2C2E' : '#F2F2F7',
+                opacity: pressed ? 0.6 : 1,
+              },
+            ]}
+          >
+            <SymbolView
+              name="chevron.left"
+              size={13}
+              weight="semibold"
+              tintColor={color.ink}
+            />
+          </Pressable>
+          <View style={styles.stepCenter}>
+            <Text style={[styles.stepTitle, { color: color.ink }]}>
+              {effectiveSelectedDay !== null
+                ? `${monthShort} ${effectiveSelectedDay}`
+                : 'Swipe & tap a day'}
+            </Text>
+            {selectedBucket && (
+              <InsightMoney minor={Math.max(0, selectedBucket.total)} />
+            )}
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Next day"
+            onPress={() => stepDay(1)}
+            style={({ pressed }) => [
+              styles.stepBtn,
+              {
+                backgroundColor: dark ? '#2C2C2E' : '#F2F2F7',
+                opacity: pressed ? 0.6 : 1,
+              },
+            ]}
+          >
+            <SymbolView
+              name="chevron.right"
+              size={13}
+              weight="semibold"
+              tintColor={color.ink}
+            />
+          </Pressable>
         </View>
       )}
+
+      {selectedBucket &&
+        effectiveSelectedDay !== null &&
+        selectedBucket.total > 0 && (
+          <View style={styles.dayBreakdown}>
+            {series
+              .map((item) => ({
+                item,
+                amount: Math.max(0, selectedBucket.bySeries.get(item.id) ?? 0),
+              }))
+              .filter(({ amount }) => amount > 0)
+              .sort((a, b) => b.amount - a.amount)
+              .map(({ item, amount }) => (
+                <View key={item.id} style={styles.dayBreakdownRow}>
+                  <View style={styles.legendItem}>
+                    <View
+                      accessible={false}
+                      style={[styles.dot, { backgroundColor: item.color }]}
+                    />
+                    <Text style={[styles.caption, { color: color.ink }]}>
+                      {item.label}
+                    </Text>
+                  </View>
+                  <InsightMoney minor={amount} />
+                </View>
+              ))}
+          </View>
+        )}
 
       <View style={[styles.statsRow, { borderTopColor: color.line }]}>
         <View style={styles.statCell}>
@@ -431,9 +689,9 @@ function SpendingTrend({
 }
 
 export default function InsightsScreen(): ReactElement {
-  const router = useRouter();
   const [offset, setOffset] = useState(0);
   const [selectedDay, setSelectedDay] = useState<number | null>(null);
+  const [coreOnly, setCoreOnly] = useState(true);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -481,7 +739,25 @@ export default function InsightsScreen(): ReactElement {
     total: 0,
     bySeries: new Map<string, number>(),
   }));
+  const coreBuckets: DailyBucket[] = Array.from({ length: totalDays }, () => ({
+    total: 0,
+    bySeries: new Map<string, number>(),
+  }));
   const dailySeries: DailySeries[] = [];
+  const coreSeries: DailySeries[] = [];
+  let excludedTotal = 0;
+  const excludedNameSet = new Set<string>();
+  const merchantTotals = new Map<
+    string,
+    { label: string; amount: number; count: number }
+  >();
+  const walletTotals = new Map<string, { name: string; amount: number }>();
+  let weekdaySpend = 0;
+  let weekendSpend = 0;
+  const weekdayDays = new Set<number>();
+  const weekendDays = new Set<number>();
+  let expenseCount = 0;
+
   if (snapshot && totals) {
     const accountMap = new Map(
       snapshot.accounts.map((account) => [account.id, account]),
@@ -514,6 +790,29 @@ export default function InsightsScreen(): ReactElement {
       });
     }
 
+    const coreRootCategories = rootExpenseCategories.filter(
+      ({ account }) => !fixedCategoryPattern.test(account.name),
+    );
+    const coreTopCategories = coreRootCategories.slice(0, palette.length);
+    const coreTopIds = new Set(
+      coreTopCategories.map(({ account }) => account.id),
+    );
+    coreTopCategories.forEach(({ account }, index) => {
+      coreSeries.push({
+        id: account.id,
+        label: account.name,
+        color: palette[index] ?? color.spend,
+      });
+    });
+    const coreHasOther = coreRootCategories.length > palette.length;
+    if (coreHasOther) {
+      coreSeries.push({
+        id: '__other__',
+        label: 'Other',
+        color: dark ? '#636366' : '#8E8E93',
+      });
+    }
+
     const monthEntries = filterActivity(snapshot, { month });
     for (const entry of monthEntries) {
       if (entry.kind !== 'expense' && entry.kind !== 'refund') continue;
@@ -521,29 +820,129 @@ export default function InsightsScreen(): ReactElement {
       if (dayNumber < 1 || dayNumber > totalDays) continue;
       const bucket = dailyBuckets[dayNumber - 1];
       if (!bucket) continue;
+      const dow = new Date(entry.local_date + 'T00:00:00Z').getUTCDay();
+      const isWeekend = dow === 0 || dow === 6;
+      if (entry.kind === 'expense') expenseCount += 1;
+      let entryExpenseDelta = 0;
+
       for (const posting of entry.postings) {
         const account = accountMap.get(posting.accountId);
-        if (!account || account.kind !== 'expense') continue;
-        const delta = posting.signedMinor;
-        bucket.total += delta;
-        const rootId =
-          account.parent_id && accountMap.has(account.parent_id)
-            ? account.parent_id
-            : account.id;
-        const seriesId = topIds.has(rootId)
-          ? rootId
-          : hasOther
-            ? '__other__'
-            : rootId;
-        if (seriesId) {
-          bucket.bySeries.set(
-            seriesId,
-            (bucket.bySeries.get(seriesId) ?? 0) + delta,
-          );
+        if (!account) continue;
+        if (account.kind === 'expense') {
+          const delta = posting.signedMinor;
+          entryExpenseDelta += delta;
+          bucket.total += delta;
+          const rootId =
+            account.parent_id && accountMap.has(account.parent_id)
+              ? account.parent_id
+              : account.id;
+          const seriesId = topIds.has(rootId)
+            ? rootId
+            : hasOther
+              ? '__other__'
+              : rootId;
+          if (seriesId) {
+            bucket.bySeries.set(
+              seriesId,
+              (bucket.bySeries.get(seriesId) ?? 0) + delta,
+            );
+          }
+
+          const rootAccount = accountMap.get(rootId) ?? account;
+          const isFixed =
+            fixedCategoryPattern.test(rootAccount.name) ||
+            fixedCategoryPattern.test(account.name);
+          if (isFixed) {
+            if (delta > 0) {
+              excludedTotal += delta;
+              excludedNameSet.add(rootAccount.name);
+            }
+          } else {
+            const cBucket = coreBuckets[dayNumber - 1];
+            if (cBucket) {
+              cBucket.total += delta;
+              const cSeriesId = coreTopIds.has(rootId)
+                ? rootId
+                : coreHasOther
+                  ? '__other__'
+                  : rootId;
+              if (cSeriesId) {
+                cBucket.bySeries.set(
+                  cSeriesId,
+                  (cBucket.bySeries.get(cSeriesId) ?? 0) + delta,
+                );
+              }
+            }
+          }
+        } else if (account.kind === 'asset' || account.kind === 'liability') {
+          const outflow = -posting.signedMinor;
+          if (outflow !== 0) {
+            const existing = walletTotals.get(account.id);
+            walletTotals.set(account.id, {
+              name: account.name,
+              amount: (existing?.amount ?? 0) + outflow,
+            });
+          }
+        }
+      }
+
+      if (entryExpenseDelta !== 0) {
+        if (isWeekend) {
+          weekendSpend += entryExpenseDelta;
+          if (entryExpenseDelta > 0) weekendDays.add(dayNumber);
+        } else {
+          weekdaySpend += entryExpenseDelta;
+          if (entryExpenseDelta > 0) weekdayDays.add(dayNumber);
+        }
+        const rawMerchant = entry.merchant.trim();
+        if (rawMerchant) {
+          const key = rawMerchant.toLocaleLowerCase();
+          const current = merchantTotals.get(key);
+          merchantTotals.set(key, {
+            label: current?.label ?? rawMerchant,
+            amount: (current?.amount ?? 0) + entryExpenseDelta,
+            count: (current?.count ?? 0) + (entry.kind === 'expense' ? 1 : 0),
+          });
         }
       }
     }
   }
+
+  const topMerchants = Array.from(merchantTotals.values())
+    .filter((item) => item.amount > 0)
+    .sort((a, b) => b.amount - a.amount)
+    .slice(0, 5);
+  const topMerchantMax = Math.max(
+    1,
+    ...topMerchants.map((item) => item.amount),
+  );
+  const byWallet = Array.from(walletTotals.values())
+    .filter((item) => item.amount > 0)
+    .sort((a, b) => b.amount - a.amount);
+  const walletMax = Math.max(1, ...byWallet.map((item) => item.amount));
+  const weekdayAvg =
+    weekdayDays.size > 0 ? Math.round(weekdaySpend / weekdayDays.size) : 0;
+  const weekendAvg =
+    weekendDays.size > 0 ? Math.round(weekendSpend / weekendDays.size) : 0;
+  const patternMax = Math.max(1, weekdayAvg, weekendAvg);
+  const elapsedDays =
+    offset === 0 ? Math.max(1, Math.min(totalDays, now.getDate())) : totalDays;
+  const projectedSpend =
+    offset === 0 && totals && totals.spendingMinor > 0
+      ? Math.round((totals.spendingMinor / elapsedDays) * totalDays)
+      : null;
+  const avgPerTx =
+    totals && expenseCount > 0 && totals.spendingMinor > 0
+      ? Math.round(totals.spendingMinor / expenseCount)
+      : null;
+  const momPercent =
+    totals && previous && previous.spendingMinor > 0
+      ? Math.round(
+          ((totals.spendingMinor - previous.spendingMinor) /
+            previous.spendingMinor) *
+            100,
+        )
+      : null;
 
   function selectMonth(next: number): void {
     setOffset(next);
@@ -701,23 +1100,145 @@ export default function InsightsScreen(): ReactElement {
               </View>
 
               {spendingChange !== undefined && (
-                <Text style={[styles.caption, { color: color.muted }]}>
-                  {spendingChange === 0n
-                    ? `Net spending unchanged from ${monthLabel(previousMonth)}.`
-                    : `Net spending ${formatSatang(
-                        spendingChange < 0n ? -spendingChange : spendingChange,
-                      )} ${spendingChange > 0n ? 'higher' : 'lower'} than ${monthLabel(previousMonth)}.`}
-                </Text>
+                <View style={styles.momRow}>
+                  <Text style={[styles.caption, { color: color.muted }]}>
+                    {spendingChange === 0n
+                      ? `Unchanged from ${monthLabel(previousMonth)}`
+                      : `${formatSatang(
+                          spendingChange < 0n
+                            ? -spendingChange
+                            : spendingChange,
+                        )} ${spendingChange > 0n ? 'higher' : 'lower'} than ${monthLabel(previousMonth)}`}
+                  </Text>
+                  {momPercent !== null && momPercent !== 0 && (
+                    <View
+                      style={[
+                        styles.momPill,
+                        {
+                          backgroundColor:
+                            momPercent > 0
+                              ? dark
+                                ? '#3B1E22'
+                                : '#FDECEE'
+                              : dark
+                                ? '#1A332A'
+                                : '#E8F6F0',
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.momText,
+                          {
+                            color:
+                              momPercent > 0 ? color.spend : color.positive,
+                          },
+                        ]}
+                      >
+                        {momPercent > 0
+                          ? `↑ ${momPercent}%`
+                          : `↓ ${-momPercent}%`}
+                      </Text>
+                    </View>
+                  )}
+                </View>
+              )}
+
+              {(projectedSpend !== null || avgPerTx !== null) && (
+                <View style={[styles.statsRow, { borderTopColor: color.line }]}>
+                  {projectedSpend !== null && (
+                    <View style={styles.statCell}>
+                      <Text style={[styles.caption, { color: color.muted }]}>
+                        Projected month-end
+                      </Text>
+                      <InsightMoney minor={projectedSpend} />
+                    </View>
+                  )}
+                  {avgPerTx !== null && (
+                    <View style={styles.statCell}>
+                      <Text style={[styles.caption, { color: color.muted }]}>
+                        Avg / transaction ({expenseCount})
+                      </Text>
+                      <InsightMoney minor={avgPerTx} />
+                    </View>
+                  )}
+                </View>
               )}
             </Panel>
 
             <DailySpendChart
               month={month}
-              buckets={dailyBuckets}
-              series={dailySeries}
+              buckets={coreOnly ? coreBuckets : dailyBuckets}
+              series={coreOnly ? coreSeries : dailySeries}
               selectedDay={selectedDay}
               onSelectDay={setSelectedDay}
+              coreOnly={coreOnly}
+              onToggleCore={setCoreOnly}
+              excludedTotal={excludedTotal}
+              excludedNames={Array.from(excludedNameSet)}
+              initialFocusDay={offset === 0 ? now.getDate() : null}
             />
+
+            {(weekdayAvg > 0 || weekendAvg > 0) && (
+              <Panel style={styles.card}>
+                <View style={styles.cardHeader}>
+                  <Text
+                    accessibilityRole="header"
+                    style={[styles.sectionTitle, { color: color.ink }]}
+                  >
+                    Weekday vs Weekend
+                  </Text>
+                  <Text style={[styles.caption, { color: color.muted }]}>
+                    Avg per active day
+                  </Text>
+                </View>
+                <View style={styles.patternBlock}>
+                  <View style={styles.patternRow}>
+                    <Text style={[styles.caption, { color: color.ink }]}>
+                      Weekdays ({weekdayDays.size}d)
+                    </Text>
+                    <InsightMoney minor={weekdayAvg} />
+                  </View>
+                  <View style={[styles.track, { backgroundColor: color.line }]}>
+                    <View
+                      style={[
+                        styles.track,
+                        {
+                          backgroundColor: dark ? '#60A5FA' : '#3D598E',
+                          width: `${(weekdayAvg / patternMax) * 100}%`,
+                        },
+                      ]}
+                    />
+                  </View>
+                </View>
+                <View style={styles.patternBlock}>
+                  <View style={styles.patternRow}>
+                    <Text style={[styles.caption, { color: color.ink }]}>
+                      Weekends ({weekendDays.size}d)
+                    </Text>
+                    <InsightMoney minor={weekendAvg} />
+                  </View>
+                  <View style={[styles.track, { backgroundColor: color.line }]}>
+                    <View
+                      style={[
+                        styles.track,
+                        {
+                          backgroundColor: color.spend,
+                          width: `${(weekendAvg / patternMax) * 100}%`,
+                        },
+                      ]}
+                    />
+                  </View>
+                </View>
+                {weekdayAvg > 0 && weekendAvg > 0 && (
+                  <Text style={[styles.caption, { color: color.muted }]}>
+                    {weekendAvg > weekdayAvg
+                      ? `Weekend spending is ${(weekendAvg / weekdayAvg).toFixed(1)}× higher per active day.`
+                      : `Weekday spending is ${(weekdayAvg / weekendAvg).toFixed(1)}× higher per active day.`}
+                  </Text>
+                )}
+              </Panel>
+            )}
 
             <SpendingTrend
               months={months}
@@ -895,21 +1416,108 @@ export default function InsightsScreen(): ReactElement {
               );
             })}
 
-            <Pressable
-              accessibilityRole="link"
-              accessibilityLabel="View month's activity"
-              onPress={() =>
-                router.navigate({ pathname: '/activity', params: { month } })
-              }
-              style={({ pressed }) => [
-                styles.cta,
-                { backgroundColor: color.ink, opacity: pressed ? 0.65 : 1 },
-              ]}
-            >
-              <Text style={[styles.ctaLabel, { color: color.panel }]}>
-                View month’s activity
-              </Text>
-            </Pressable>
+            {topMerchants.length > 0 && (
+              <View style={styles.section}>
+                <Text
+                  accessibilityRole="header"
+                  style={[styles.sectionTitle, { color: color.ink }]}
+                >
+                  Top Merchants
+                </Text>
+                <Panel style={styles.list}>
+                  {topMerchants.map((item, index) => (
+                    <View
+                      key={item.label}
+                      style={[
+                        styles.categoryItem,
+                        index > 0 && {
+                          borderTopWidth: StyleSheet.hairlineWidth,
+                          borderTopColor: color.line,
+                        },
+                      ]}
+                    >
+                      <View style={styles.categoryTop}>
+                        <View style={styles.categoryLead}>
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.itemTitle, { color: color.ink }]}
+                          >
+                            {item.label}
+                          </Text>
+                          <Text
+                            style={[styles.caption, { color: color.muted }]}
+                          >
+                            {item.count} {item.count === 1 ? 'visit' : 'visits'}
+                          </Text>
+                        </View>
+                        <InsightMoney minor={item.amount} />
+                      </View>
+                      <View
+                        accessible={false}
+                        style={[styles.track, { backgroundColor: color.line }]}
+                      >
+                        <View
+                          style={{
+                            width: `${(item.amount / topMerchantMax) * 100}%`,
+                            height: 6,
+                            borderRadius: 4,
+                            backgroundColor: dark ? '#F87171' : '#C03C4D',
+                          }}
+                        />
+                      </View>
+                    </View>
+                  ))}
+                </Panel>
+              </View>
+            )}
+
+            {byWallet.length > 0 && (
+              <View style={styles.section}>
+                <Text
+                  accessibilityRole="header"
+                  style={[styles.sectionTitle, { color: color.ink }]}
+                >
+                  By Account
+                </Text>
+                <Panel style={styles.list}>
+                  {byWallet.map((item, index) => (
+                    <View
+                      key={item.name}
+                      style={[
+                        styles.categoryItem,
+                        index > 0 && {
+                          borderTopWidth: StyleSheet.hairlineWidth,
+                          borderTopColor: color.line,
+                        },
+                      ]}
+                    >
+                      <View style={styles.categoryTop}>
+                        <Text
+                          numberOfLines={1}
+                          style={[styles.itemTitle, { color: color.ink }]}
+                        >
+                          {item.name}
+                        </Text>
+                        <InsightMoney minor={item.amount} />
+                      </View>
+                      <View
+                        accessible={false}
+                        style={[styles.track, { backgroundColor: color.line }]}
+                      >
+                        <View
+                          style={{
+                            width: `${(item.amount / walletMax) * 100}%`,
+                            height: 6,
+                            borderRadius: 4,
+                            backgroundColor: dark ? '#60A5FA' : '#3D598E',
+                          }}
+                        />
+                      </View>
+                    </View>
+                  ))}
+                </Panel>
+              </View>
+            )}
           </>
         )}
       </Screen>
@@ -935,7 +1543,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '500',
     fontVariant: ['tabular-nums'],
-    flexShrink: 1,
+    flexShrink: 0,
   },
   largeMoney: { fontSize: 34, letterSpacing: -1.6 },
   ratePill: { borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4 },
@@ -967,6 +1575,99 @@ const styles = StyleSheet.create({
     width: '100%',
     borderRadius: 3,
   },
+  modeToggle: {
+    flexDirection: 'row',
+    borderRadius: 16,
+    padding: 3,
+    gap: 2,
+  },
+  modePill: {
+    borderRadius: 13,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+  },
+  modeLabel: { fontSize: 12, fontWeight: '600' },
+  dailyScroll: { paddingVertical: 4, paddingHorizontal: 2 },
+  dailyInner: {
+    flexDirection: 'row',
+    gap: 4,
+    position: 'relative',
+  },
+  avgLine: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    borderTopWidth: 1,
+    borderStyle: 'dashed',
+  },
+  smaDot: {
+    position: 'absolute',
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    borderWidth: 1.5,
+  },
+  smaLegendDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    borderWidth: 1.5,
+  },
+  smaSegment: {
+    position: 'absolute',
+    height: 2,
+    borderRadius: 1,
+  },
+  dailyCol: {
+    width: 24,
+    alignItems: 'center',
+    gap: 5,
+  },
+  dailyBarArea: {
+    width: 24,
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+  },
+  dailyBarWide: {
+    width: 14,
+    borderRadius: 4,
+  },
+  stackBarWide: {
+    width: 14,
+    borderRadius: 4,
+    overflow: 'hidden',
+    flexDirection: 'column-reverse',
+  },
+  dayLabelWrap: {
+    minWidth: 22,
+    paddingHorizontal: 3,
+    paddingVertical: 2,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  stepperRow: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  stepBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepCenter: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  stepTitle: { fontSize: 14, fontWeight: '600' },
   stackBar: {
     width: '100%',
     borderRadius: 3,
@@ -1043,13 +1744,24 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   empty: { padding: 16 },
-  cta: {
-    minHeight: 48,
-    borderRadius: 24,
-    borderCurve: 'continuous',
+  momRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 16,
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 8,
   },
-  ctaLabel: { fontSize: 15, fontWeight: '600' },
+  momPill: { borderRadius: 10, paddingHorizontal: 8, paddingVertical: 3 },
+  momText: {
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  patternBlock: { gap: 5 },
+  patternRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
 });

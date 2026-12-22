@@ -1,9 +1,12 @@
 import { SymbolView } from 'expo-symbols';
 import { useRef, useState, type ReactElement } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import { phaseZeroNative } from '../services/phase-zero/native';
 import { useAppLock } from './app-lock';
 import { Panel, usePalette } from './spendy';
+
+const disabledTimeout = -1;
+const defaultEnabledTimeout = 60;
 
 const intervals = [
   { seconds: 0, label: 'Immediately' },
@@ -19,6 +22,7 @@ export function PrivacySettings(): ReactElement {
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const module = phaseZeroNative();
+  const enabled = state ? state.timeout !== disabledTimeout : true;
 
   async function update(timeout?: number): Promise<void> {
     if (pending.current) return;
@@ -45,90 +49,129 @@ export function PrivacySettings(): ReactElement {
         Privacy & Security
       </Text>
       <Panel style={privacy.card}>
-        {intervals.map(({ seconds, label }, index) => {
-          const selected = seconds === state?.timeout;
-          return (
-            <Pressable
-              key={seconds}
-              accessibilityRole="radio"
-              accessibilityState={{
-                checked: selected,
-                disabled: busy || !state,
-              }}
-              disabled={busy || !state}
-              onPress={() => void update(seconds)}
-              style={({ pressed }) => [
-                privacy.row,
-                index > 0 && {
-                  borderTopWidth: StyleSheet.hairlineWidth,
-                  borderTopColor: color.line,
-                },
-                { opacity: pressed || busy || !state ? 0.6 : 1 },
-              ]}
-            >
-              <View
-                accessibilityElementsHidden
-                importantForAccessibility="no-hide-descendants"
-                style={[
-                  privacy.iconWrap,
-                  { backgroundColor: color.ink + '0C' },
-                ]}
-              >
-                <SymbolView
-                  name={seconds === 0 ? 'lock' : 'clock'}
-                  size={15}
-                  weight="medium"
-                  tintColor={color.ink}
-                />
-              </View>
-              <Text style={[privacy.rowTitle, { color: color.ink }]}>
-                {label}
-              </Text>
-              {selected && (
-                <SymbolView
-                  name="checkmark"
-                  size={14}
-                  weight="semibold"
-                  tintColor={color.ink}
-                />
-              )}
-            </Pressable>
-          );
-        })}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ disabled: busy }}
-          disabled={busy}
-          onPress={() => void update()}
-          style={({ pressed }) => [
-            privacy.row,
-            {
-              borderTopWidth: StyleSheet.hairlineWidth,
-              borderTopColor: color.line,
-              opacity: pressed || busy ? 0.6 : 1,
-            },
-          ]}
-        >
+        <View style={privacy.row}>
           <View
             accessibilityElementsHidden
             importantForAccessibility="no-hide-descendants"
-            style={[privacy.iconWrap, { backgroundColor: color.spend + '18' }]}
+            style={[privacy.iconWrap, { backgroundColor: color.ink + '0C' }]}
           >
             <SymbolView
-              name="lock.fill"
-              size={14}
+              name="faceid"
+              size={15}
               weight="medium"
-              tintColor={color.spend}
+              tintColor={color.ink}
             />
           </View>
-          <Text style={[privacy.rowTitle, { color: color.spend }]}>
-            Lock Spendy now
-          </Text>
-        </Pressable>
+          <View style={privacy.rowText}>
+            <Text style={[privacy.rowTitle, { color: color.ink }]}>
+              Face ID & Passcode Lock
+            </Text>
+            <Text style={[privacy.rowSubtitle, { color: color.muted }]}>
+              Require authentication on open
+            </Text>
+          </View>
+          <Switch
+            accessibilityLabel="Face ID and Passcode Lock"
+            value={enabled}
+            disabled={busy || !state}
+            onValueChange={(next) =>
+              void update(next ? defaultEnabledTimeout : disabledTimeout)
+            }
+            trackColor={{ false: color.line, true: color.ink }}
+          />
+        </View>
+        {enabled &&
+          intervals.map(({ seconds, label }) => {
+            const selected = seconds === state?.timeout;
+            return (
+              <Pressable
+                key={seconds}
+                accessibilityRole="radio"
+                accessibilityState={{
+                  checked: selected,
+                  disabled: busy || !state,
+                }}
+                disabled={busy || !state}
+                onPress={() => void update(seconds)}
+                style={({ pressed }) => [
+                  privacy.row,
+                  {
+                    borderTopWidth: StyleSheet.hairlineWidth,
+                    borderTopColor: color.line,
+                    opacity: pressed || busy || !state ? 0.6 : 1,
+                  },
+                ]}
+              >
+                <View
+                  accessibilityElementsHidden
+                  importantForAccessibility="no-hide-descendants"
+                  style={[
+                    privacy.iconWrap,
+                    { backgroundColor: color.ink + '0C' },
+                  ]}
+                >
+                  <SymbolView
+                    name={seconds === 0 ? 'lock' : 'clock'}
+                    size={15}
+                    weight="medium"
+                    tintColor={color.ink}
+                  />
+                </View>
+                <Text style={[privacy.rowTitle, { color: color.ink }]}>
+                  {label}
+                </Text>
+                {selected && (
+                  <SymbolView
+                    name="checkmark"
+                    size={14}
+                    weight="semibold"
+                    tintColor={color.ink}
+                  />
+                )}
+              </Pressable>
+            );
+          })}
+        {enabled && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ disabled: busy }}
+            disabled={busy}
+            onPress={() => void update()}
+            style={({ pressed }) => [
+              privacy.row,
+              {
+                borderTopWidth: StyleSheet.hairlineWidth,
+                borderTopColor: color.line,
+                opacity: pressed || busy ? 0.6 : 1,
+              },
+            ]}
+          >
+            <View
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+              style={[
+                privacy.iconWrap,
+                { backgroundColor: color.spend + '18' },
+              ]}
+            >
+              <SymbolView
+                name="lock.fill"
+                size={14}
+                weight="medium"
+                tintColor={color.spend}
+              />
+            </View>
+            <Text style={[privacy.rowTitle, { color: color.spend }]}>
+              Lock Spendy now
+            </Text>
+          </Pressable>
+        )}
       </Panel>
       <Text style={[privacy.footer, { color: color.muted }]}>
         {status ||
-          'Choose how long Spendy can stay in the background before asking for Face ID or your passcode.'}
+          (enabled
+            ? 'Choose how long Spendy can stay in the background before asking for Face ID or your passcode.'
+            : 'App lock is off. Spendy will open without Face ID or your passcode.')}
       </Text>
     </View>
   );
@@ -153,6 +196,8 @@ const privacy = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  rowTitle: { flex: 1, fontSize: 15, fontWeight: '500' },
+  rowText: { flex: 1, minWidth: 0, gap: 2 },
+  rowTitle: { fontSize: 15, fontWeight: '500' },
+  rowSubtitle: { fontSize: 13 },
   footer: { fontSize: 13, lineHeight: 18, paddingHorizontal: 4 },
 });

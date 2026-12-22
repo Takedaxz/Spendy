@@ -63,6 +63,8 @@ function ProtectedLayout(): ReactElement {
               title: 'Quick Add',
               presentation: 'modal',
               gestureEnabled: false,
+              headerTransparent: false,
+              headerShadowVisible: false,
             }}
           />
           <Stack.Screen name="activity" options={{ title: 'Activity' }} />

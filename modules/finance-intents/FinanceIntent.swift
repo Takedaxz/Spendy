@@ -69,11 +69,14 @@ func probeDirectory(_ name: String, protection: FileProtectionType) throws -> UR
 
 struct SyntheticCapture: Codable {
     static let source = "synthetic"
+    static let supportedSources: Set<String> = ["synthetic", "kplus", "scb", "ktb"]
     static let title = "Spendy synthetic"
     static let body = "SYNTHETIC ฿123.45 debit"
     static let queueKey = "queue-v1"
 
     let id: UUID
+    let source: String?
+    let notificationTitle: String?
     let body: String
     let capturedAt: Date
     let suppliedReceiptTime: Date?
@@ -85,8 +88,8 @@ struct SyntheticCapture: Codable {
 }
 
 struct CaptureFinancialNotification: AppIntent {
-    static let title: LocalizedStringResource = "Capture Synthetic Financial Notification"
-    static let description = IntentDescription("Queues the Spendy synthetic test notification.")
+    static let title: LocalizedStringResource = "Capture Financial Notification"
+    static let description = IntentDescription("Queues a K PLUS, SCB, KTB, or synthetic test notification for review in Spendy.")
     static let supportedModes: IntentModes = [.background]
     static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
@@ -103,16 +106,29 @@ struct CaptureFinancialNotification: AppIntent {
     var receiptTime: Date?
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
-        guard source.utf8.count + body.utf8.count + (notificationTitle?.utf8.count ?? 0) <= 32 * 1024,
-              source == SyntheticCapture.source, body == SyntheticCapture.body,
-              notificationTitle == nil || notificationTitle == SyntheticCapture.title else {
+        let normalizedSource = source.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let trimmedBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard normalizedSource.utf8.count + trimmedBody.utf8.count + (notificationTitle?.utf8.count ?? 0) <= 32 * 1024,
+              SyntheticCapture.supportedSources.contains(normalizedSource),
+              !trimmedBody.isEmpty else {
             throw PhaseZeroError.invalidFixture
+        }
+        if normalizedSource == SyntheticCapture.source {
+            guard trimmedBody == SyntheticCapture.body,
+                  notificationTitle == nil || notificationTitle == SyntheticCapture.title else {
+                throw PhaseZeroError.invalidFixture
+            }
         }
         guard let key = try probeKey(SyntheticCapture.queueKey) else {
             throw PhaseZeroError.missingKey
         }
         let record = SyntheticCapture(
-            id: UUID(), body: body, capturedAt: .now, suppliedReceiptTime: receiptTime,
+            id: UUID(),
+            source: normalizedSource,
+            notificationTitle: notificationTitle,
+            body: trimmedBody,
+            capturedAt: .now,
+            suppliedReceiptTime: receiptTime,
             background: systemContext.currentMode == .background
         )
         let data = try JSONEncoder().encode(record)

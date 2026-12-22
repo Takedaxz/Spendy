@@ -439,7 +439,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '500',
     fontVariant: ['tabular-nums'],
-    flexShrink: 1,
+    flexShrink: 0,
   },
   largeMoney: { fontSize: 34, letterSpacing: -1.6 },
   heroActions: {
@@ -501,7 +501,7 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     gap: 4,
   },
-  itemText: { flexGrow: 1, flexShrink: 1, minWidth: 0, gap: 2 },
+  itemText: { flex: 1, minWidth: 0, gap: 2 },
   itemTitle: { fontSize: 15, fontWeight: '500' },
   empty: { padding: 16 },
 });

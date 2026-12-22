@@ -2,6 +2,7 @@ import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { SymbolView, type SFSymbol } from 'expo-symbols';
 import {
   useCallback,
+  useEffect,
   useRef,
   useState,
   type ComponentRef,
@@ -11,7 +12,8 @@ import {
 import {
   ActivityIndicator,
   Image,
-  KeyboardAvoidingView,
+  Keyboard,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -21,13 +23,16 @@ import {
   View,
   useColorScheme,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from 'react-native-safe-area-context';
 import {
   questionLimit,
   readGeminiStreamChunk,
   spendingToolRequest,
   type GeminiContent,
-} from '../../src/ai/gemini';
+} from '../../../src/ai/gemini';
 import {
   buildPendingWriteAction,
   executeReadTool,
@@ -35,12 +40,19 @@ import {
   spendyToolDeclarations,
   toolLabels,
   type PendingToolAction,
-} from '../../src/ai/tools';
-import { bangkokDate } from '../../src/domain/reporting-date';
-import { phaseZeroNative } from '../../src/services/phase-zero/native';
-import type { TrackingSnapshot } from '../../src/services/tracking';
-import { LedgerStatus, Panel, usePalette } from '../../src/ui/spendy';
-import { useLedger } from '../../src/ui/use-ledger';
+} from '../../../src/ai/tools';
+import { bangkokDate } from '../../../src/domain/reporting-date';
+import {
+  deleteStoredChat,
+  listStoredChats,
+  maxStoredChats,
+  saveStoredChat,
+  type StoredChatSession,
+} from '../../../src/services/ai-chats';
+import { phaseZeroNative } from '../../../src/services/phase-zero/native';
+import type { TrackingSnapshot } from '../../../src/services/tracking';
+import { LedgerStatus, Panel, usePalette } from '../../../src/ui/spendy';
+import { useLedger } from '../../../src/ui/use-ledger';
 
 type Configuration = { configured: 'yes' | 'no'; model: string };
 type ChatImage = Readonly<{ mimeType: string; data: string }>;
@@ -57,6 +69,11 @@ type ChatTurn = Readonly<{
 }>;
 
 const maxSessionTurns = 5;
+
+const chatDateFmt = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+});
 
 function trimConversation(contents: GeminiContent[]): GeminiContent[] {
   const userStarts: number[] = [];
@@ -337,20 +354,53 @@ export default function AIScreen(): ReactElement {
   const router = useRouter();
   const color = usePalette();
   const dark = useColorScheme() === 'dark';
+  const insets = useSafeAreaInsets();
+  const [keyboardOffset, setKeyboardOffset] = useState(0);
   const ledger = useLedger();
+
+  useEffect(() => {
+    const showEvent =
+      Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent =
+      Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, (event) => {
+      setKeyboardOffset(
+        Math.max(0, event.endCoordinates.height - insets.bottom),
+      );
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setKeyboardOffset(0);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, [insets.bottom]);
   const [configuration, setConfiguration] = useState<Configuration>();
   const [question, setQuestion] = useState('');
   const [selectedImages, setSelectedImages] = useState<ChatImage[]>([]);
   const [turns, setTurns] = useState<ChatTurn[]>([]);
+  const [savedChats, setSavedChats] = useState<StoredChatSession[]>([]);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [activeSessionId, setActiveSessionId] = useState('');
   const [toolStatus, setToolStatus] = useState('');
   const [busy, setBusy] = useState<'question'>();
   const [status, setStatus] = useState('');
   const operation = useRef<AbortController | null>(null);
   const chunkSub = useRef<{ remove(): void } | null>(null);
   const historyRef = useRef<GeminiContent[]>([]);
+  const sessionIdRef = useRef('');
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const turnCounterRef = useRef(0);
   const configured = configuration?.configured === 'yes';
+
+  const refreshChats = useCallback(async (): Promise<void> => {
+    try {
+      setSavedChats(await listStoredChats());
+    } catch {
+      return;
+    }
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
@@ -367,6 +417,7 @@ export default function AIScreen(): ReactElement {
             );
         },
       );
+      void refreshChats();
       return () => {
         focused = false;
         chunkSub.current?.remove();
@@ -375,7 +426,7 @@ export default function AIScreen(): ReactElement {
         if (operation.current)
           void module.cancelGeminiRequest().catch(() => undefined);
       };
-    }, []),
+    }, [refreshChats]),
   );
 
   const ledgerSnapshot = ledger.error ? undefined : ledger.snapshot;
@@ -427,12 +478,60 @@ export default function AIScreen(): ReactElement {
       .cancelGeminiRequest()
       .catch(() => undefined);
     historyRef.current = [];
+    sessionIdRef.current = '';
+    setActiveSessionId('');
     setTurns([]);
     setSelectedImages([]);
     setQuestion('');
     setToolStatus('');
     setStatus('');
     setBusy(undefined);
+    setDrawerOpen(false);
+  }
+
+  function openSession(session: StoredChatSession): void {
+    chunkSub.current?.remove();
+    chunkSub.current = null;
+    operation.current?.abort();
+    void phaseZeroNative()
+      .cancelGeminiRequest()
+      .catch(() => undefined);
+    sessionIdRef.current = session.id;
+    setActiveSessionId(session.id);
+    historyRef.current = trimConversation([...session.contents]);
+    setTurns(
+      session.turns.map((t) => ({
+        id: t.id,
+        userText: t.userText,
+        thoughtText: t.thoughtText,
+        thoughtOpen: false,
+        answerText: t.answerText,
+        toolsUsed: t.toolsUsed,
+        actions: [],
+        ...(t.totalTokens !== undefined ? { totalTokens: t.totalTokens } : {}),
+      })),
+    );
+    setSelectedImages([]);
+    setQuestion('');
+    setToolStatus('');
+    setStatus('');
+    setBusy(undefined);
+    setDrawerOpen(false);
+    requestAnimationFrame(() =>
+      scrollRef.current?.scrollToEnd({ animated: false }),
+    );
+  }
+
+  async function removeSession(id: string): Promise<void> {
+    try {
+      await deleteStoredChat(id);
+      if (sessionIdRef.current === id) {
+        startNewChat();
+      }
+      await refreshChats();
+    } catch {
+      setStatus('Could not delete chat.');
+    }
   }
 
   function updateTurn(
@@ -467,13 +566,16 @@ export default function AIScreen(): ReactElement {
       toolsUsed: [],
       actions: [],
     };
-    setTurns((prev) => [...prev, newTurn].slice(-maxSessionTurns));
+    const nextTurns = [...turns, newTurn].slice(-maxSessionTurns);
+    setTurns(nextTurns);
     setSelectedImages([]);
     setToolStatus('');
     setQuestion('');
-    requestAnimationFrame(() =>
-      scrollRef.current?.scrollToEnd({ animated: true }),
-    );
+    if (nextTurns.length > 1) {
+      requestAnimationFrame(() =>
+        scrollRef.current?.scrollToEnd({ animated: true }),
+      );
+    }
 
     void run('question', async (signal) => {
       const native = phaseZeroNative();
@@ -632,13 +734,48 @@ export default function AIScreen(): ReactElement {
       if (!accumulatedText.trim() && queuedActions.length === 0) {
         throw new Error('Gemini did not return a usable text answer.');
       }
-      historyRef.current = trimConversation(contents);
-      updateTurn(turnId, (t) => ({
-        ...t,
+      const trimmedContents = trimConversation(contents);
+      historyRef.current = trimmedContents;
+      const finishedTurn: ChatTurn = {
+        ...newTurn,
+        thoughtText: accumulatedThought,
         thoughtOpen: false,
+        answerText: accumulatedText,
+        toolsUsed: [...toolsUsed],
+        actions: [...queuedActions],
         ...(lastTokens !== undefined ? { totalTokens: lastTokens } : {}),
-      }));
+      };
+      updateTurn(turnId, () => finishedTurn);
       setToolStatus('');
+
+      const existingId = sessionIdRef.current;
+      const sid = existingId || `chat-${Date.now()}-${turnCounterRef.current}`;
+      if (!existingId) {
+        sessionIdRef.current = sid;
+        setActiveSessionId(sid);
+      }
+      const turnsToPersist = [
+        ...nextTurns.filter((item) => item.id !== turnId),
+        finishedTurn,
+      ].slice(-maxSessionTurns);
+      const firstTitle =
+        turnsToPersist[0]?.userText.replace(/\s+/g, ' ').trim() || 'New chat';
+      void saveStoredChat({
+        id: sid,
+        title: firstTitle.slice(0, 60),
+        updatedAt: Date.now(),
+        turns: turnsToPersist.map((item) => ({
+          id: item.id,
+          userText: item.userText,
+          thoughtText: item.thoughtText,
+          answerText: item.answerText,
+          toolsUsed: item.toolsUsed,
+          ...(item.totalTokens !== undefined
+            ? { totalTokens: item.totalTokens }
+            : {}),
+        })),
+        contents: trimmedContents,
+      }).then(() => refreshChats());
     });
   }
 
@@ -710,11 +847,22 @@ export default function AIScreen(): ReactElement {
 
   return (
     <>
+      <Stack.Toolbar placement="left">
+        <Stack.Toolbar.Button
+          icon="line.3.horizontal"
+          accessibilityLabel="Chat history"
+          onPress={() => {
+            void refreshChats();
+            setDrawerOpen(true);
+          }}
+        >
+          Chats
+        </Stack.Toolbar.Button>
+      </Stack.Toolbar>
       <Stack.Toolbar placement="right">
         <Stack.Toolbar.Button
           icon="square.and.pencil"
           accessibilityLabel="New chat"
-          hidden={turns.length === 0}
           onPress={startNewChat}
         >
           New chat
@@ -734,18 +882,16 @@ export default function AIScreen(): ReactElement {
       </Stack.Toolbar>
 
       <SafeAreaView
-        edges={['top', 'bottom']}
+        edges={['bottom']}
         style={[ai.root, { backgroundColor: bg }]}
       >
-        <KeyboardAvoidingView
-          style={ai.root}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        >
+        <View style={[ai.root, { paddingBottom: keyboardOffset }]}>
           <ScrollView
             ref={scrollRef}
             style={ai.root}
-            contentInsetAdjustmentBehavior="automatic"
+            contentInsetAdjustmentBehavior="never"
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="interactive"
             contentContainerStyle={ai.scrollContent}
           >
             <LedgerStatus state={ledger} />
@@ -883,6 +1029,7 @@ export default function AIScreen(): ReactElement {
                       )}
                       {turn.userText ? (
                         <Text
+                          selectable
                           style={[ai.userBubbleText, { color: color.panel }]}
                         >
                           {turn.userText}
@@ -1247,6 +1394,9 @@ export default function AIScreen(): ReactElement {
                   }
                   placeholderTextColor={color.muted}
                   multiline
+                  contextMenuHidden={false}
+                  autoCorrect
+                  spellCheck
                   value={question}
                   onChangeText={setQuestion}
                   maxLength={questionLimit}
@@ -1299,8 +1449,144 @@ export default function AIScreen(): ReactElement {
               </View>
             </View>
           )}
-        </KeyboardAvoidingView>
+        </View>
       </SafeAreaView>
+
+      <Modal
+        visible={drawerOpen}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setDrawerOpen(false)}
+      >
+        <SafeAreaView
+          edges={['top', 'bottom']}
+          style={[ai.drawerRoot, { backgroundColor: bg }]}
+        >
+          <View style={[ai.drawerHeader, { borderBottomColor: color.line }]}>
+            <View style={ai.drawerTitleRow}>
+              <Text style={[ai.drawerTitle, { color: color.ink }]}>Chats</Text>
+              <Text style={[ai.caption, { color: color.muted }]}>
+                {savedChats.length}/{maxStoredChats}
+              </Text>
+            </View>
+            <View style={ai.drawerActions}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={startNewChat}
+                style={({ pressed }) => [
+                  ai.drawerNewPill,
+                  { backgroundColor: color.ink, opacity: pressed ? 0.65 : 1 },
+                ]}
+              >
+                <SymbolView
+                  name="square.and.pencil"
+                  size={13}
+                  weight="semibold"
+                  tintColor={color.panel}
+                />
+                <Text style={[ai.drawerNewLabel, { color: color.panel }]}>
+                  New chat
+                </Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setDrawerOpen(false)}
+                style={({ pressed }) => [
+                  ai.drawerDone,
+                  { opacity: pressed ? 0.6 : 1 },
+                ]}
+              >
+                <Text
+                  style={[
+                    ai.drawerDoneText,
+                    { color: dark ? color.ink : color.accent },
+                  ]}
+                >
+                  Done
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+
+          <ScrollView contentContainerStyle={ai.drawerList}>
+            {savedChats.length === 0 ? (
+              <Panel style={ai.card}>
+                <Text style={[ai.caption, { color: color.muted }]}>
+                  No saved chats yet. Your conversations are stored locally on
+                  this iPhone (up to {maxStoredChats} chats).
+                </Text>
+              </Panel>
+            ) : (
+              <Panel style={ai.starterList}>
+                {savedChats.map((session, index) => {
+                  const isActive = session.id === activeSessionId;
+                  return (
+                    <View
+                      key={session.id}
+                      style={[
+                        ai.chatRow,
+                        index > 0 && {
+                          borderTopWidth: StyleSheet.hairlineWidth,
+                          borderTopColor: color.line,
+                        },
+                      ]}
+                    >
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() => openSession(session)}
+                        style={({ pressed }) => [
+                          ai.chatRowMain,
+                          { opacity: pressed ? 0.6 : 1 },
+                        ]}
+                      >
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            ai.chatRowTitle,
+                            { color: color.ink },
+                            isActive && { fontWeight: '700' },
+                          ]}
+                        >
+                          {session.title}
+                        </Text>
+                        <Text style={[ai.caption, { color: color.muted }]}>
+                          {session.turns.length}{' '}
+                          {session.turns.length === 1 ? 'turn' : 'turns'} ·{' '}
+                          {chatDateFmt.format(new Date(session.updatedAt))}
+                        </Text>
+                      </Pressable>
+                      {isActive && (
+                        <SymbolView
+                          name="checkmark"
+                          size={13}
+                          weight="semibold"
+                          tintColor={color.ink}
+                        />
+                      )}
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Delete ${session.title}`}
+                        onPress={() => void removeSession(session.id)}
+                        style={({ pressed }) => [
+                          ai.deleteBtn,
+                          { opacity: pressed ? 0.5 : 1 },
+                        ]}
+                      >
+                        <SymbolView
+                          name="trash"
+                          size={15}
+                          weight="medium"
+                          tintColor={color.muted}
+                        />
+                      </Pressable>
+                    </View>
+                  );
+                })}
+              </Panel>
+            )}
+          </ScrollView>
+        </SafeAreaView>
+      </Modal>
     </>
   );
 }
@@ -1552,6 +1838,48 @@ const ai = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  drawerRoot: { flex: 1 },
+  drawerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 10,
+  },
+  drawerTitleRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
+  drawerTitle: { fontSize: 20, fontWeight: '700' },
+  drawerActions: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  drawerNewPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 34,
+    paddingHorizontal: 12,
+    borderRadius: 17,
+  },
+  drawerNewLabel: { fontSize: 13, fontWeight: '600' },
+  drawerDone: { minHeight: 34, justifyContent: 'center', paddingHorizontal: 4 },
+  drawerDoneText: { fontSize: 15, fontWeight: '600' },
+  drawerList: { padding: 16, gap: 12 },
+  chatRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingLeft: 15,
+    paddingRight: 8,
+    paddingVertical: 10,
+    gap: 10,
+    minHeight: 56,
+  },
+  chatRowMain: { flex: 1, minWidth: 0, gap: 2 },
+  chatRowTitle: { fontSize: 15, fontWeight: '500' },
+  deleteBtn: {
+    width: 38,
+    height: 38,
     alignItems: 'center',
     justifyContent: 'center',
   },

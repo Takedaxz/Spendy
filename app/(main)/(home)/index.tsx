@@ -1,5 +1,6 @@
 import { Stack, useFocusEffect, useRouter, type Href } from 'expo-router';
-import { useCallback, useState, type ReactElement } from 'react';
+import { SymbolView } from 'expo-symbols';
+import { useCallback, useEffect, useState, type ReactElement } from 'react';
 import {
   Platform,
   Pressable,
@@ -24,7 +25,6 @@ import {
   transactionLabels,
   walletAccounts,
 } from '../../../src/services/ledger-views';
-import { phaseZeroNative } from '../../../src/services/phase-zero/native';
 import {
   latestWorkbookValuation,
   loadTracking,
@@ -45,6 +45,8 @@ const compactNumber = new Intl.NumberFormat('en-US', {
   notation: 'compact',
   maximumFractionDigits: 1,
 });
+
+let cachedTracking: TrackingSnapshot | undefined;
 
 type Tone = 'positive' | 'spend';
 
@@ -290,30 +292,31 @@ export default function HomeScreen(): ReactElement {
   const dark = useColorScheme() === 'dark';
   const { width, fontScale } = useWindowDimensions();
   const [hidden, setHidden] = useState(false);
-  const [pending, setPending] = useState<number>();
-  const [tracking, setTracking] = useState<TrackingSnapshot>();
+  const [tracking, setTracking] = useState<TrackingSnapshot | undefined>(
+    cachedTracking,
+  );
+  useEffect(() => {
+    let active = true;
+    void loadTracking().then(
+      (data) => {
+        cachedTracking = data;
+        if (active) setTracking(data);
+      },
+      () => undefined,
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
   useFocusEffect(
     useCallback(() => {
       let focused = true;
-      void phaseZeroNative()
-        .captureInbox()
-        .then((json) => {
-          if (!focused) return;
-          const inbox = JSON.parse(json) as { items: { state: string }[] };
-          setPending(
-            inbox.items.filter(({ state }) => state === 'capture').length,
-          );
-        })
-        .catch(() => {
-          if (focused) setPending(undefined);
-        });
       void loadTracking().then(
         (data) => {
+          cachedTracking = data;
           if (focused) setTracking(data);
         },
-        () => {
-          if (focused) setTracking(undefined);
-        },
+        () => undefined,
       );
       return () => {
         focused = false;
@@ -360,16 +363,49 @@ export default function HomeScreen(): ReactElement {
   const expenses = snapshot && tracking ? reviewedExpenses(snapshot) : [];
   let dueSoon = 0;
   let overdue = 0;
+  const dueAlerts: {
+    id: string;
+    name: string;
+    days: number;
+    next: string;
+  }[] = [];
   if (tracking) {
     const today = bangkokDate(now);
     for (const item of tracking.subscriptions) {
       if (item.status !== 'active') continue;
-      const { days } = subscriptionSummary(item, expenses, today);
+      const { days, next } = subscriptionSummary(item, expenses, today);
       if (days === null) continue;
-      if (days < 0) overdue++;
-      else if (days <= 7) dueSoon++;
+      if (days < 0) {
+        overdue++;
+        dueAlerts.push({ id: item.id, name: item.name, days, next });
+      } else if (days <= 7) {
+        dueSoon++;
+        dueAlerts.push({ id: item.id, name: item.name, days, next });
+      }
     }
+    dueAlerts.sort((a, b) => a.days - b.days);
   }
+  const hasOverdue = overdue > 0;
+  const topDue = dueAlerts[0];
+  const dueHeadline =
+    dueAlerts.length === 1 && topDue
+      ? topDue.days < 0
+        ? `${topDue.name} overdue`
+        : topDue.days === 0
+          ? `${topDue.name} due today`
+          : `${topDue.name} due in ${topDue.days}d`
+      : hasOverdue
+        ? `${overdue} subscription${overdue === 1 ? '' : 's'} overdue`
+        : `${dueSoon} subscription${dueSoon === 1 ? '' : 's'} due soon`;
+  const dueDetail =
+    dueAlerts.length === 1 && topDue
+      ? `Renews ${topDue.next} · Tap to review`
+      : `${dueAlerts
+          .slice(0, 3)
+          .map((item) => item.name)
+          .join(
+            ', ',
+          )}${dueAlerts.length > 3 ? ` +${dueAlerts.length - 3}` : ''} · Tap to review`;
   const workbook =
     tracking && latestWorkbookValuation(tracking.workbookHoldings);
   const stackedShortcuts = width < 370 || fontScale > 1.15;
@@ -488,6 +524,71 @@ export default function HomeScreen(): ReactElement {
               </View>
             </Panel>
 
+            {dueAlerts.length > 0 && (
+              <Pressable
+                accessibilityRole="link"
+                accessibilityLabel={`${dueHeadline}. ${dueDetail}`}
+                onPress={() =>
+                  router.navigate({
+                    pathname: '/planning',
+                    params: { section: 'subscriptions' },
+                  })
+                }
+                style={({ pressed }) => [
+                  home.alertCard,
+                  {
+                    backgroundColor: hasOverdue
+                      ? dark
+                        ? '#3B1E22'
+                        : '#FDECEE'
+                      : dark
+                        ? '#3A2E1A'
+                        : '#FEF3E2',
+                    opacity: pressed ? 0.72 : 1,
+                  },
+                ]}
+              >
+                <View
+                  accessibilityElementsHidden
+                  importantForAccessibility="no-hide-descendants"
+                  style={[
+                    home.alertIcon,
+                    {
+                      backgroundColor: hasOverdue
+                        ? color.spend + '22'
+                        : color.warning + '22',
+                    },
+                  ]}
+                >
+                  <SymbolView
+                    name={hasOverdue ? 'exclamationmark.circle' : 'bell.badge'}
+                    size={17}
+                    weight="semibold"
+                    tintColor={hasOverdue ? color.spend : color.warning}
+                  />
+                </View>
+                <View style={home.itemText}>
+                  <Text
+                    style={[
+                      home.alertTitle,
+                      { color: hasOverdue ? color.spend : color.warning },
+                    ]}
+                  >
+                    {dueHeadline}
+                  </Text>
+                  <Text style={[home.caption, { color: color.muted }]}>
+                    {dueDetail}
+                  </Text>
+                </View>
+                <SymbolView
+                  name="chevron.right"
+                  size={13}
+                  weight="semibold"
+                  tintColor={hasOverdue ? color.spend : color.warning}
+                />
+              </Pressable>
+            )}
+
             <View
               style={[
                 home.shortcuts,
@@ -525,14 +626,6 @@ export default function HomeScreen(): ReactElement {
                   pathname: '/planning',
                   params: { section: 'investments' },
                 }}
-              />
-              <Shortcut
-                title="Review Inbox"
-                subtitle={pending ? 'Pending' : 'Captures'}
-                pending={pending ?? 0}
-                icon="▣"
-                tint={color.warning}
-                href="/review"
               />
             </View>
 
@@ -651,7 +744,7 @@ const home = StyleSheet.create({
     fontSize: 14,
     fontWeight: '500',
     fontVariant: ['tabular-nums'],
-    flexShrink: 1,
+    flexShrink: 0,
   },
   largeMoney: { fontSize: 34, letterSpacing: -1.6 },
   caption: { fontSize: 13, flexShrink: 1 },
@@ -725,8 +818,25 @@ const home = StyleSheet.create({
     alignItems: 'flex-start',
     gap: 4,
   },
-  itemText: { flexGrow: 1, flexShrink: 1, minWidth: 0, gap: 2 },
+  itemText: { flex: 1, minWidth: 0, gap: 2 },
   itemTitle: { fontSize: 15, fontWeight: '500' },
   empty: { padding: 16 },
   welcome: { marginTop: 12, gap: 14 },
+  alertCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderRadius: 22,
+    borderCurve: 'continuous',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  alertIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  alertTitle: { fontSize: 14, fontWeight: '600' },
 });

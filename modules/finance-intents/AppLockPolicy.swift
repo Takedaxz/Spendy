@@ -1,7 +1,8 @@
 import Foundation
 
 struct AppLockPolicy {
-    static let choices = [0, 60, 300, 900]
+    static let disabledTimeout = -1
+    static let choices = [disabledTimeout, 0, 60, 300, 900]
     static let defaultTimeout = 60
 
     private(set) var timeout: Int
@@ -9,12 +10,19 @@ struct AppLockPolicy {
     private var backgroundSince: ContinuousClock.Instant?
     private var authenticationRequested = false
 
+    var isDisabled: Bool {
+        timeout == Self.disabledTimeout
+    }
+
     var canAutomaticallyAuthenticate: Bool {
-        !unlocked && !authenticationRequested
+        !isDisabled && !unlocked && !authenticationRequested
     }
 
     init(timeout: Int?) {
         self.timeout = timeout.flatMap { Self.choices.contains($0) ? $0 : nil } ?? Self.defaultTimeout
+        if self.timeout == Self.disabledTimeout {
+            unlocked = true
+        }
     }
 
     mutating func setTimeout(_ seconds: Int) -> Bool {
@@ -44,7 +52,7 @@ struct AppLockPolicy {
 
     mutating func enterBackground(at instant: ContinuousClock.Instant) {
         authenticationRequested = false
-        guard unlocked else { return }
+        guard !isDisabled, unlocked else { return }
         if timeout == 0 {
             lock()
         } else if backgroundSince == nil {
@@ -53,6 +61,11 @@ struct AppLockPolicy {
     }
 
     mutating func becomeActive(at instant: ContinuousClock.Instant) {
+        if isDisabled {
+            unlocked = true
+            backgroundSince = nil
+            return
+        }
         if let since = backgroundSince, since.duration(to: instant) >= .seconds(timeout) {
             lock()
         }

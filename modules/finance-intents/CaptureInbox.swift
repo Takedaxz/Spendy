@@ -8,6 +8,9 @@ enum CaptureInboxState: String, Codable {
 
 struct CaptureInboxItem: Encodable {
     let id: UUID
+    let source: String
+    let title: String?
+    let body: String
     let capturedAt: Date
     let suppliedReceiptTime: Date?
     let background: Bool
@@ -37,9 +40,14 @@ enum CaptureInbox {
                 do {
                     let capture = try readCapture(file, key: key)
                     entries.append(CaptureInboxItem(
-                        id: capture.id, capturedAt: capture.capturedAt,
+                        id: capture.id,
+                        source: capture.source ?? SyntheticCapture.source,
+                        title: capture.notificationTitle,
+                        body: capture.body,
+                        capturedAt: capture.capturedAt,
                         suppliedReceiptTime: capture.suppliedReceiptTime,
-                        background: capture.background, state: state
+                        background: capture.background,
+                        state: state
                     ))
                 } catch {
                     unreadable += 1
@@ -101,9 +109,15 @@ func readCapture(_ file: URL, key: Data, verifyTamper: Bool = false) throws -> S
         }
     }
     let record = try JSONDecoder().decode(SyntheticCapture.self, from: plaintext)
-    guard record.body == SyntheticCapture.body,
+    let resolvedSource = record.source ?? SyntheticCapture.source
+    guard SyntheticCapture.supportedSources.contains(resolvedSource),
           file.deletingPathExtension().lastPathComponent == record.id.uuidString else {
         throw PhaseZeroError.invalidFixture
+    }
+    if resolvedSource == SyntheticCapture.source {
+        guard record.body == SyntheticCapture.body else {
+            throw PhaseZeroError.invalidFixture
+        }
     }
     return record
 }

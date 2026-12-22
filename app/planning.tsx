@@ -4,6 +4,7 @@ import { SymbolView } from 'expo-symbols';
 import { useEffect, useState, type ReactElement } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Platform,
   Pressable,
   StyleSheet,
@@ -11,6 +12,10 @@ import {
   View,
   useColorScheme,
 } from 'react-native';
+import {
+  newManualCommandID,
+  submitManualCommand,
+} from '../src/services/manual-ledger';
 import { bangkokDate } from '../src/domain/reporting-date';
 import {
   averageNativeCost,
@@ -74,14 +79,89 @@ function edit(
 function SubscriptionsSection({
   snapshot,
   dark,
+  onReload,
 }: {
   snapshot: TrackingSnapshot;
   dark: boolean;
+  onReload: () => void;
 }): ReactElement {
   const color = usePalette();
   const router = useRouter();
+  const [payingId, setPayingId] = useState<string>();
   const today = bangkokDate(new Date());
   const expenses = reviewedExpenses(snapshot.ledger);
+  const accountsById = new Map(
+    snapshot.ledger.accounts.map((account) => [account.id, account]),
+  );
+
+  function markPaid(
+    item: TrackingSnapshot['subscriptions'][number],
+    monthlyMinor: number,
+  ): void {
+    const decimal =
+      item.currency === 'THB' ? item.amount : (monthlyMinor / 100).toFixed(2);
+    const merchant = item.keyword.trim() || item.name;
+    const account = item.account_id ? accountsById.get(item.account_id) : null;
+    const category = item.category_id
+      ? accountsById.get(item.category_id)
+      : null;
+
+    if (!account || !category || account.archived_at || category.archived_at) {
+      router.navigate({
+        pathname: '/quick-add',
+        params: {
+          mode: 'expense',
+          amount: decimal,
+          merchant,
+          date: today,
+          note: `Subscription · ${item.name}`,
+          ...(account && !account.archived_at ? { accountId: account.id } : {}),
+          ...(category && !category.archived_at
+            ? { categoryId: category.id }
+            : {}),
+        },
+      });
+      return;
+    }
+
+    Alert.alert(
+      'Mark subscription as paid?',
+      `${item.name} · ฿${decimal}\nFrom ${account.name} · ${category.name} (${today})`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Record expense',
+          onPress: () => {
+            setPayingId(item.id);
+            void (async () => {
+              try {
+                const commandId = await newManualCommandID();
+                await submitManualCommand(commandId, {
+                  kind: 'expense',
+                  amount: decimal,
+                  accountId: account.id,
+                  categoryId: category.id,
+                  date: today,
+                  merchant,
+                  note: `Subscription · ${item.name}`,
+                });
+                onReload();
+              } catch (error) {
+                Alert.alert(
+                  'Could not record payment',
+                  error instanceof Error
+                    ? error.message
+                    : 'Try again from Quick Add.',
+                );
+              } finally {
+                setPayingId(undefined);
+              }
+            })();
+          },
+        },
+      ],
+    );
+  }
   const records = snapshot.subscriptions.map((item) => ({
     item,
     result: subscriptionSummary(item, expenses, today),
@@ -168,82 +248,122 @@ function SubscriptionsSection({
                   ? color.warning
                   : color.ink;
 
+            const showPayAction = isOverdue || isDueSoon;
+
             return (
-              <Pressable
+              <View
                 key={item.id}
-                accessibilityRole="link"
-                onPress={() =>
-                  router.navigate(edit('subscription', { id: item.id }))
-                }
-                style={({ pressed }) => [
-                  plan.item,
+                style={[
+                  plan.subBlock,
                   index > 0 && {
                     borderTopWidth: StyleSheet.hairlineWidth,
                     borderTopColor: color.line,
                   },
-                  { opacity: pressed ? 0.6 : 1 },
                 ]}
               >
-                <View
-                  accessibilityElementsHidden
-                  importantForAccessibility="no-hide-descendants"
-                  style={[plan.iconBadge, { backgroundColor: badgeBg }]}
+                <Pressable
+                  accessibilityRole="link"
+                  onPress={() =>
+                    router.navigate(edit('subscription', { id: item.id }))
+                  }
+                  style={({ pressed }) => [
+                    plan.item,
+                    { opacity: pressed ? 0.6 : 1 },
+                  ]}
                 >
-                  <SymbolView
-                    name={
-                      !current
-                        ? 'pause.circle'
-                        : isOverdue
-                          ? 'exclamationmark.circle'
-                          : 'arrow.triangle.2.circlepath'
-                    }
-                    size={16}
-                    weight="medium"
-                    tintColor={badgeTint}
-                  />
-                </View>
-                <View style={plan.itemText}>
-                  <Text
-                    style={[
-                      plan.itemTitle,
-                      { color: current ? color.ink : color.muted },
-                    ]}
+                  <View
+                    accessibilityElementsHidden
+                    importantForAccessibility="no-hide-descendants"
+                    style={[plan.iconBadge, { backgroundColor: badgeBg }]}
                   >
-                    {item.name}
-                  </Text>
-                  <Text
-                    style={[
-                      plan.caption,
-                      {
-                        color: isOverdue
-                          ? color.spend
-                          : isDueSoon
-                            ? color.warning
-                            : color.muted,
-                      },
-                    ]}
-                  >
-                    {subtitle}
-                  </Text>
-                </View>
-                <View style={plan.rightCol}>
-                  <Text
-                    style={[
-                      plan.money,
-                      { color: current ? color.ink : color.muted },
-                    ]}
-                  >
-                    {item.currency === 'THB'
-                      ? `฿${item.amount}`
-                      : `${item.currency} ${item.amount}`}
-                  </Text>
-                  {(item.currency !== 'THB' || item.cycle !== 'monthly') && (
-                    <Text style={[plan.smallCaption, { color: color.muted }]}>
-                      {money('THB', BigInt(result.monthlyMinor))}/mo
+                    <SymbolView
+                      name={
+                        !current
+                          ? 'pause.circle'
+                          : isOverdue
+                            ? 'exclamationmark.circle'
+                            : 'arrow.triangle.2.circlepath'
+                      }
+                      size={16}
+                      weight="medium"
+                      tintColor={badgeTint}
+                    />
+                  </View>
+                  <View style={plan.itemText}>
+                    <Text
+                      style={[
+                        plan.itemTitle,
+                        { color: current ? color.ink : color.muted },
+                      ]}
+                    >
+                      {item.name}
                     </Text>
-                  )}
-                </View>
-              </Pressable>
+                    <Text
+                      style={[
+                        plan.caption,
+                        {
+                          color: isOverdue
+                            ? color.spend
+                            : isDueSoon
+                              ? color.warning
+                              : color.muted,
+                        },
+                      ]}
+                    >
+                      {subtitle}
+                    </Text>
+                  </View>
+                  <View style={plan.rightCol}>
+                    <Text
+                      style={[
+                        plan.money,
+                        { color: current ? color.ink : color.muted },
+                      ]}
+                    >
+                      {item.currency === 'THB'
+                        ? `฿${item.amount}`
+                        : `${item.currency} ${item.amount}`}
+                    </Text>
+                    {(item.currency !== 'THB' || item.cycle !== 'monthly') && (
+                      <Text style={[plan.smallCaption, { color: color.muted }]}>
+                        {money('THB', BigInt(result.monthlyMinor))}/mo
+                      </Text>
+                    )}
+                  </View>
+                </Pressable>
+                {showPayAction && (
+                  <View style={plan.payRow}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityState={{ disabled: payingId === item.id }}
+                      disabled={payingId === item.id}
+                      onPress={() => markPaid(item, result.monthlyMinor)}
+                      style={({ pressed }) => [
+                        plan.payPill,
+                        {
+                          backgroundColor: isOverdue ? color.spend : color.ink,
+                          opacity: pressed || payingId === item.id ? 0.6 : 1,
+                        },
+                      ]}
+                    >
+                      <SymbolView
+                        name="checkmark.circle"
+                        size={13}
+                        weight="semibold"
+                        tintColor={isOverdue ? '#FFFFFF' : color.panel}
+                      />
+                      <Text
+                        style={[
+                          plan.payLabel,
+                          { color: isOverdue ? '#FFFFFF' : color.panel },
+                        ]}
+                      >
+                        {payingId === item.id ? 'Recording…' : 'Mark as paid'}
+                      </Text>
+                    </Pressable>
+                  </View>
+                )}
+              </View>
             );
           })
         )}
@@ -706,7 +826,11 @@ export default function PlanningScreen(): ReactElement {
         ) : (
           <>
             {(section === 'all' || section === 'subscriptions') && (
-              <SubscriptionsSection snapshot={snapshot} dark={dark} />
+              <SubscriptionsSection
+                snapshot={snapshot}
+                dark={dark}
+                onReload={() => setRetry((value) => value + 1)}
+              />
             )}
             {(section === 'all' || section === 'investments') && (
               <InvestmentsSection snapshot={snapshot} dark={dark} />
@@ -755,6 +879,23 @@ const plan = StyleSheet.create({
     paddingVertical: 11,
     minHeight: 58,
   },
+  subBlock: { gap: 0 },
+  payRow: {
+    paddingHorizontal: 15,
+    paddingBottom: 11,
+    paddingLeft: 59,
+    flexDirection: 'row',
+  },
+  payPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: 16,
+    minHeight: 32,
+    paddingHorizontal: 12,
+    justifyContent: 'center',
+  },
+  payLabel: { fontSize: 12, fontWeight: '600' },
   iconBadge: {
     width: 34,
     height: 34,

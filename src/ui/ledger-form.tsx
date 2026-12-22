@@ -1005,7 +1005,7 @@ export default function ManualLedgerScreen({
         <ScrollView
           ref={scroll}
           contentContainerStyle={styles.content}
-          contentInsetAdjustmentBehavior="automatic"
+          contentInsetAdjustmentBehavior={compact ? 'never' : 'automatic'}
           keyboardShouldPersistTaps="handled"
           automaticallyAdjustKeyboardInsets={!compact}
         >
@@ -1278,47 +1278,97 @@ export default function ManualLedgerScreen({
                 />
               )}
               {mode === 'manage' && (
-                <>
-                  <ChoiceField
-                    label="Account or category"
-                    options={accounts.map((account) => ({
-                      id: account.id,
-                      label:
-                        categoryName(account) +
-                        (account.archived_at ? ' · Archived' : ''),
-                    }))}
-                    selected={managedId}
-                    colors={colors}
-                    onSelect={(id) => {
-                      setManagedId(id);
-                      setName(
-                        accounts.find((account) => account.id === id)?.name ??
-                          '',
-                      );
-                    }}
-                  />
-                  {managed && (
-                    <>
+                <View style={styles.sectionGap}>
+                  <View
+                    style={[
+                      styles.entryGroup,
+                      { backgroundColor: entrySurface },
+                    ]}
+                  >
+                    <ChoiceField
+                      label="Account or category"
+                      options={accounts.map((account) => ({
+                        id: account.id,
+                        label:
+                          categoryName(account) +
+                          (account.archived_at ? ' · Archived' : ''),
+                      }))}
+                      selected={managedId}
+                      colors={colors}
+                      grouped={{ symbol: 'building.columns' }}
+                      onSelect={(id) => {
+                        setManagedId(id);
+                        setName(
+                          accounts.find((account) => account.id === id)?.name ??
+                            '',
+                        );
+                      }}
+                    />
+                    {managed && (
                       <Field
                         label="Name"
                         value={name}
                         change={setName}
                         colors={colors}
+                        grouped={{ symbol: 'pencil', line: palette.line }}
                       />
-                      <Button
-                        title={managed.archived_at ? 'Restore' : 'Archive'}
-                        disabled={busy}
-                        onPress={() =>
-                          void save({
-                            kind: 'setArchived',
-                            accountId: managed.id,
-                            archived: !managed.archived_at,
-                          })
+                    )}
+                  </View>
+                  {managed && (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityState={{ disabled: busy }}
+                      disabled={busy}
+                      onPress={() =>
+                        void save({
+                          kind: 'setArchived',
+                          accountId: managed.id,
+                          archived: !managed.archived_at,
+                        })
+                      }
+                      style={({ pressed }) => [
+                        styles.themePill,
+                        {
+                          backgroundColor: managed.archived_at
+                            ? dark
+                              ? '#1A332A'
+                              : '#E8F6F0'
+                            : dark
+                              ? '#3B1E22'
+                              : '#FDECEE',
+                          opacity: pressed || busy ? 0.6 : 1,
+                        },
+                      ]}
+                    >
+                      <SymbolView
+                        name={
+                          managed.archived_at
+                            ? 'arrow.uturn.backward'
+                            : 'archivebox'
+                        }
+                        size={15}
+                        weight="medium"
+                        tintColor={
+                          managed.archived_at ? palette.positive : palette.spend
                         }
                       />
-                    </>
+                      <Text
+                        style={[
+                          styles.themePillText,
+                          {
+                            color: managed.archived_at
+                              ? palette.positive
+                              : palette.spend,
+                          },
+                        ]}
+                      >
+                        {managed.archived_at
+                          ? 'Restore account'
+                          : 'Archive account'}
+                      </Text>
+                    </Pressable>
                   )}
-                </>
+                </View>
               )}
               {mode === 'category' && (
                 <>
@@ -1383,31 +1433,91 @@ export default function ManualLedgerScreen({
                 mode !== 'reconcile' &&
                 amountField}
               {compact && mode === 'reconcile' && (
-                <ChoiceField
-                  label="Account"
-                  options={sources}
-                  selected={source}
-                  onSelect={setAccountId}
-                  colors={colors}
-                />
+                <View
+                  style={[styles.entryGroup, { backgroundColor: entrySurface }]}
+                >
+                  <ChoiceField
+                    label="Account"
+                    options={sources}
+                    selected={source}
+                    onSelect={setAccountId}
+                    colors={colors}
+                    grouped={{ symbol: 'building.columns' }}
+                  />
+                </View>
               )}
               {compact && mode === 'reconcile' && (
-                <Panel>
+                <Panel
+                  style={{
+                    ...styles.reconcileCard,
+                    backgroundColor: entrySurface,
+                  }}
+                >
                   {recordedBalance !== undefined && (
-                    <Row title="Recorded balance" minor={recordedBalance} />
+                    <View style={styles.reconcileRow}>
+                      <Text style={{ color: palette.muted, fontSize: 14 }}>
+                        Recorded balance
+                      </Text>
+                      <Text
+                        style={[styles.reconcileMoney, { color: palette.ink }]}
+                      >
+                        {formatSatang(recordedBalance)}
+                      </Text>
+                    </View>
                   )}
-                  {amountField}
+                  <View
+                    style={{
+                      borderTopWidth:
+                        recordedBalance !== undefined
+                          ? StyleSheet.hairlineWidth
+                          : 0,
+                      borderTopColor: palette.line,
+                      paddingTop: recordedBalance !== undefined ? 10 : 0,
+                    }}
+                  >
+                    {amountField}
+                  </View>
                   {difference !== undefined && (
-                    <Text
-                      style={{
-                        color: difference ? palette.warning : palette.positive,
-                        fontWeight: '600',
-                      }}
+                    <View
+                      style={[
+                        styles.reconcilePill,
+                        {
+                          backgroundColor: difference
+                            ? dark
+                              ? '#3A2E1A'
+                              : '#FEF3E2'
+                            : dark
+                              ? '#1A332A'
+                              : '#E8F6F0',
+                        },
+                      ]}
                     >
-                      {difference
-                        ? `Adjustment needed · ${formatSatang(difference)}`
-                        : 'Balances match'}
-                    </Text>
+                      <SymbolView
+                        name={
+                          difference
+                            ? 'exclamationmark.circle'
+                            : 'checkmark.circle'
+                        }
+                        size={14}
+                        weight="semibold"
+                        tintColor={
+                          difference ? palette.warning : palette.positive
+                        }
+                      />
+                      <Text
+                        style={{
+                          color: difference
+                            ? palette.warning
+                            : palette.positive,
+                          fontSize: 13,
+                          fontWeight: '600',
+                        }}
+                      >
+                        {difference
+                          ? `Adjustment needed · ${formatSatang(difference)}`
+                          : 'Balances match'}
+                      </Text>
+                    </View>
                   )}
                 </Panel>
               )}
@@ -1663,25 +1773,60 @@ export default function ManualLedgerScreen({
                 </Text>
               )}
               {mode === 'reconcile' && snapshot.observations.length > 0 && (
-                <>
+                <View style={styles.sectionGap}>
                   <Text
                     accessibilityRole="header"
-                    style={[styles.heading, ink]}
+                    style={[styles.sectionCaption, { color: palette.muted }]}
                   >
                     Recent balance checks
                   </Text>
-                  {snapshot.observations.map((observation) => (
-                    <Text key={observation.id} style={ink}>
-                      {accountNames.get(observation.account_id)} ·{' '}
-                      {observation.reporting_date} ·{' '}
-                      {formatSatang(observation.observed_minor)}
-                      {observation.adjustment_journal_id &&
-                      reversed.has(observation.adjustment_journal_id)
-                        ? ' · Adjustment undone'
-                        : ''}
-                    </Text>
-                  ))}
-                </>
+                  <View
+                    style={[
+                      styles.entryGroup,
+                      { backgroundColor: entrySurface },
+                    ]}
+                  >
+                    {snapshot.observations.map((observation, index) => (
+                      <View
+                        key={observation.id}
+                        style={[
+                          styles.checkRow,
+                          index > 0 && {
+                            borderTopWidth: StyleSheet.hairlineWidth,
+                            borderTopColor: palette.line,
+                          },
+                        ]}
+                      >
+                        <View style={styles.checkText}>
+                          <Text
+                            style={{
+                              color: palette.ink,
+                              fontSize: 15,
+                              fontWeight: '500',
+                            }}
+                          >
+                            {accountNames.get(observation.account_id)}
+                          </Text>
+                          <Text style={{ color: palette.muted, fontSize: 13 }}>
+                            {observation.reporting_date}
+                            {observation.adjustment_journal_id &&
+                            reversed.has(observation.adjustment_journal_id)
+                              ? ' · Adjustment undone'
+                              : ''}
+                          </Text>
+                        </View>
+                        <Text
+                          style={[
+                            styles.reconcileMoney,
+                            { color: palette.ink },
+                          ]}
+                        >
+                          {formatSatang(observation.observed_minor)}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                </View>
               )}
               {!compact && (
                 <>
@@ -1999,4 +2144,52 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     fontSize: 16,
   },
+  sectionGap: { gap: 10 },
+  sectionCaption: { fontSize: 13, fontWeight: '600', paddingHorizontal: 4 },
+  themePill: {
+    minHeight: 46,
+    borderRadius: 22,
+    borderCurve: 'continuous',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+  },
+  themePillText: { fontSize: 15, fontWeight: '600' },
+  reconcileCard: {
+    borderRadius: 22,
+    padding: 16,
+    gap: 12,
+  },
+  reconcileRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  reconcileMoney: {
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    fontSize: 14,
+    fontWeight: '500',
+    fontVariant: ['tabular-nums'],
+    flexShrink: 0,
+  },
+  reconcilePill: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: 14,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+  },
+  checkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 15,
+    paddingVertical: 11,
+  },
+  checkText: { flex: 1, minWidth: 0, gap: 2 },
 });
