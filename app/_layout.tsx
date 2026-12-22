@@ -91,6 +91,8 @@ function ProtectedLayout(): ReactElement {
               sheetAllowedDetents: [1],
               sheetGrabberVisible: false,
               gestureEnabled: false,
+              headerTransparent: false,
+              headerShadowVisible: false,
             }}
           />
           <Stack.Screen name="checks" options={{ title: 'Developer checks' }} />

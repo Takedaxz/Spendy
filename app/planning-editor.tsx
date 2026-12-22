@@ -1,13 +1,17 @@
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { SymbolView, type SFSymbol } from 'expo-symbols';
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import {
   ActionSheetIOS,
   Alert,
   Button,
+  Platform,
   Pressable,
+  StyleSheet,
   Text,
   TextInput,
   View,
+  useColorScheme,
 } from 'react-native';
 import { bangkokDate } from '../src/domain/reporting-date';
 import {
@@ -25,18 +29,13 @@ import {
   saveTrade,
   type TrackingSnapshot,
 } from '../src/services/tracking';
-import {
-  Action,
-  Heading,
-  Notice,
-  Panel,
-  Screen,
-  usePalette,
-} from '../src/ui/spendy';
+import { Action, Notice, Panel, Screen, usePalette } from '../src/ui/spendy';
 
 type SubscriptionDraft = Omit<Subscription, 'id'>;
 type TradeDraft = Omit<InvestmentTrade, 'id' | 'sequence'>;
 type Option<T extends string> = { id: T; label: string };
+
+const moneyFont = Platform.OS === 'ios' ? 'Menlo' : 'monospace';
 
 const today = () => bangkokDate(new Date());
 const initialSubscription = (): SubscriptionDraft => ({
@@ -86,64 +85,111 @@ const sides: Option<TradeDraft['side']>[] = [
   { id: 'sell', label: 'Sell' },
 ];
 
-function Field({
-  label,
-  value,
-  update,
-  busy,
-  numeric = false,
-  placeholder,
-}: {
-  label: string;
-  value: string;
-  update: (value: string) => void;
-  busy: boolean;
-  numeric?: boolean;
-  placeholder?: string;
-}): ReactElement {
+function SectionLabel({ children }: { children: string }): ReactElement {
   const color = usePalette();
   return (
-    <View style={{ gap: 5 }}>
-      <Text style={{ color: color.ink, fontWeight: '600', fontSize: 15 }}>
-        {label}
-      </Text>
-      <TextInput
-        accessibilityLabel={label}
-        placeholder={placeholder}
-        placeholderTextColor={color.muted}
-        value={value}
-        onChangeText={update}
-        editable={!busy}
-        keyboardType={numeric ? 'decimal-pad' : 'default'}
-        autoCorrect={false}
-        style={{
-          color: color.ink,
-          backgroundColor: color.canvas,
-          minHeight: 48,
-          paddingHorizontal: 13,
-          paddingVertical: 9,
-          fontSize: 17,
-          borderRadius: 12,
-          borderWidth: 1,
-          borderColor: color.line,
-        }}
+    <Text style={[editorStyles.sectionLabel, { color: color.muted }]}>
+      {children}
+    </Text>
+  );
+}
+
+function IconBadge({ symbol }: { symbol: SFSymbol }): ReactElement {
+  const color = usePalette();
+  const dark = useColorScheme() === 'dark';
+  return (
+    <View
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={[
+        editorStyles.iconBadge,
+        { backgroundColor: dark ? '#2C2C2E' : '#F2F2F7' },
+      ]}
+    >
+      <SymbolView
+        name={symbol}
+        size={15}
+        tintColor={color.ink}
+        weight="medium"
       />
     </View>
   );
 }
 
-function PickerRow<T extends string>({
+function GroupedField({
   label,
+  symbol,
+  value,
+  update,
+  busy,
+  numeric = false,
+  placeholder,
+  separated = false,
+}: {
+  label: string;
+  symbol: SFSymbol;
+  value: string;
+  update: (value: string) => void;
+  busy: boolean;
+  numeric?: boolean;
+  placeholder?: string;
+  separated?: boolean;
+}): ReactElement {
+  const color = usePalette();
+  return (
+    <View
+      style={[
+        editorStyles.row,
+        separated && {
+          borderTopWidth: StyleSheet.hairlineWidth,
+          borderTopColor: color.line,
+        },
+      ]}
+    >
+      <IconBadge symbol={symbol} />
+      <View style={editorStyles.rowContent}>
+        <Text style={[editorStyles.rowLabel, { color: color.muted }]}>
+          {label}
+        </Text>
+        <TextInput
+          accessibilityLabel={label}
+          placeholder={placeholder ?? label}
+          placeholderTextColor={color.muted}
+          value={value}
+          onChangeText={update}
+          editable={!busy}
+          keyboardType={numeric ? 'decimal-pad' : 'default'}
+          autoCorrect={false}
+          style={[
+            editorStyles.input,
+            { color: color.ink },
+            numeric && {
+              fontFamily: moneyFont,
+              fontVariant: ['tabular-nums'],
+            },
+          ]}
+        />
+      </View>
+    </View>
+  );
+}
+
+function GroupedPickerRow<T extends string>({
+  label,
+  symbol,
   value,
   options,
   update,
   busy,
+  separated = false,
 }: {
   label: string;
+  symbol: SFSymbol;
   value: T;
   options: readonly Option<T>[];
   update: (value: T) => void;
   busy: boolean;
+  separated?: boolean;
 }): ReactElement {
   const color = usePalette();
   const selected = options.find((item) => item.id === value);
@@ -166,31 +212,33 @@ function PickerRow<T extends string>({
           },
         )
       }
-      style={({ pressed }) => ({
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        gap: 12,
-        minHeight: 48,
-        paddingVertical: 9,
-        opacity: pressed ? 0.65 : 1,
-      })}
+      style={({ pressed }) => [
+        editorStyles.row,
+        separated && {
+          borderTopWidth: StyleSheet.hairlineWidth,
+          borderTopColor: color.line,
+        },
+        { opacity: pressed ? 0.6 : 1 },
+      ]}
     >
-      <Text
-        style={{ color: color.ink, fontWeight: '600', fontSize: 15, flex: 1 }}
-      >
-        {label}
-      </Text>
-      <Text
-        style={{
-          color: color.accent,
-          fontSize: 15,
-          flexShrink: 1,
-          textAlign: 'right',
-        }}
-      >
-        {selected?.label ?? 'Choose'} ›
-      </Text>
+      <IconBadge symbol={symbol} />
+      <View style={editorStyles.rowContent}>
+        <Text style={[editorStyles.rowLabel, { color: color.muted }]}>
+          {label}
+        </Text>
+        <Text
+          numberOfLines={1}
+          style={[editorStyles.pickerValue, { color: color.ink }]}
+        >
+          {selected?.label ?? 'Choose'}
+        </Text>
+      </View>
+      <SymbolView
+        name="chevron.right"
+        size={13}
+        tintColor={color.muted}
+        weight="semibold"
+      />
     </Pressable>
   );
 }
@@ -203,6 +251,8 @@ export default function PlanningEditor(): ReactElement {
     currency?: string;
   }>();
   const router = useRouter();
+  const color = usePalette();
+  const dark = useColorScheme() === 'dark';
   const mode = kind === 'quote' || kind === 'trade' ? kind : 'subscription';
   const [snapshot, setSnapshot] = useState<TrackingSnapshot>();
   const [subscription, setSubscription] = useState(initialSubscription);
@@ -335,8 +385,22 @@ export default function PlanningEditor(): ReactElement {
     value: InvestmentQuote[K],
   ) => setQuote((previous) => ({ ...previous, [key]: value }));
 
+  const saveLabel =
+    mode === 'quote'
+      ? 'Save price'
+      : mode === 'trade'
+        ? id
+          ? 'Save trade'
+          : 'Record trade'
+        : id
+          ? 'Save subscription'
+          : 'Add subscription';
+
   return (
-    <Screen>
+    <Screen
+      backgroundColor={dark ? '#141414' : color.canvas}
+      contentStyle={editorStyles.page}
+    >
       <Stack.Screen
         options={{
           title,
@@ -352,7 +416,18 @@ export default function PlanningEditor(): ReactElement {
           ),
         }}
       />
-      {error && <Notice>{error}</Notice>}
+      {error && (
+        <Panel style={editorStyles.errorCard}>
+          <SymbolView
+            name="exclamationmark.circle"
+            size={18}
+            tintColor={color.spend}
+          />
+          <Text style={[editorStyles.errorText, { color: color.spend }]}>
+            {error}
+          </Text>
+        </Panel>
+      )}
       {!snapshot ? (
         error ? (
           <Action
@@ -367,214 +442,380 @@ export default function PlanningEditor(): ReactElement {
         )
       ) : mode === 'subscription' ? (
         <>
-          <Panel>
-            <Heading>Billing</Heading>
-            <Field
-              label="Service name"
-              value={subscription.name}
-              update={(value) => sub('name', value)}
-              busy={busy}
-              placeholder="Enter a name"
-            />
-            <Field
-              label="Charge amount"
-              value={subscription.amount}
-              update={(value) => sub('amount', value)}
-              busy={busy}
-              numeric
-              placeholder="0.00"
-            />
-            <PickerRow
-              label="Currency"
-              value={subscription.currency}
-              options={currencies}
-              update={(value) => sub('currency', value)}
-              busy={busy}
-            />
-            {subscription.currency === 'USD' && (
-              <Field
-                label="THB per USD"
-                value={subscription.fx}
-                update={(value) => sub('fx', value)}
+          <View style={editorStyles.section}>
+            <SectionLabel>Billing</SectionLabel>
+            <Panel style={editorStyles.card}>
+              <GroupedField
+                label="Service name"
+                symbol="repeat"
+                value={subscription.name}
+                update={(value) => sub('name', value)}
+                busy={busy}
+                placeholder="Enter a name"
+              />
+              <GroupedField
+                label="Charge amount"
+                symbol="banknote"
+                value={subscription.amount}
+                update={(value) => sub('amount', value)}
                 busy={busy}
                 numeric
+                placeholder="0.00"
+                separated
               />
-            )}
-            <PickerRow
-              label="Billing cycle"
-              value={subscription.cycle}
-              options={frequencies}
-              update={(value) => sub('cycle', value)}
-              busy={busy}
-            />
-            <Field
-              label="First renewal date"
-              value={subscription.first_due}
-              update={(value) => sub('first_due', value)}
-              busy={busy}
-              placeholder="YYYY-MM-DD"
-            />
-            <PickerRow
-              label="Status"
-              value={subscription.status}
-              options={statuses}
-              update={(value) => sub('status', value)}
-              busy={busy}
-            />
-          </Panel>
-          <Panel>
-            <Heading>Match recorded payments</Heading>
-            <Field
-              label="Merchant keyword (optional)"
-              value={subscription.keyword}
-              update={(value) => sub('keyword', value)}
-              busy={busy}
-            />
-            <PickerRow
-              label="Account"
-              value={subscription.account_id ?? ''}
-              options={[
-                { id: '', label: 'Any account' },
-                ...accounts.map(({ id: value, name: label }) => ({
-                  id: value,
-                  label,
-                })),
-              ]}
-              update={(value) => sub('account_id', value || null)}
-              busy={busy}
-            />
-            <PickerRow
-              label="Category"
-              value={subscription.category_id ?? ''}
-              options={[
-                { id: '', label: 'Any category' },
-                ...categories.map(({ id: value, name: label }) => ({
-                  id: value,
-                  label,
-                })),
-              ]}
-              update={(value) => sub('category_id', value || null)}
-              busy={busy}
-            />
-          </Panel>
+              <GroupedPickerRow
+                label="Currency"
+                symbol="coloncurrencysign.circle"
+                value={subscription.currency}
+                options={currencies}
+                update={(value) => sub('currency', value)}
+                busy={busy}
+                separated
+              />
+              {subscription.currency === 'USD' && (
+                <GroupedField
+                  label="THB per USD"
+                  symbol="arrow.left.arrow.right"
+                  value={subscription.fx}
+                  update={(value) => sub('fx', value)}
+                  busy={busy}
+                  numeric
+                  placeholder="0.00"
+                  separated
+                />
+              )}
+              <GroupedPickerRow
+                label="Billing cycle"
+                symbol="calendar.badge.clock"
+                value={subscription.cycle}
+                options={frequencies}
+                update={(value) => sub('cycle', value)}
+                busy={busy}
+                separated
+              />
+              <GroupedField
+                label="First renewal date"
+                symbol="calendar"
+                value={subscription.first_due}
+                update={(value) => sub('first_due', value)}
+                busy={busy}
+                placeholder="YYYY-MM-DD"
+                separated
+              />
+              <GroupedPickerRow
+                label="Status"
+                symbol="checkmark.circle"
+                value={subscription.status}
+                options={statuses}
+                update={(value) => sub('status', value)}
+                busy={busy}
+                separated
+              />
+            </Panel>
+          </View>
+          <View style={editorStyles.section}>
+            <SectionLabel>Match recorded payments</SectionLabel>
+            <Panel style={editorStyles.card}>
+              <GroupedField
+                label="Merchant keyword (optional)"
+                symbol="magnifyingglass"
+                value={subscription.keyword}
+                update={(value) => sub('keyword', value)}
+                busy={busy}
+                placeholder="e.g. Netflix"
+              />
+              <GroupedPickerRow
+                label="Account"
+                symbol="building.columns"
+                value={subscription.account_id ?? ''}
+                options={[
+                  { id: '', label: 'Any account' },
+                  ...accounts.map(({ id: value, name: label }) => ({
+                    id: value,
+                    label,
+                  })),
+                ]}
+                update={(value) => sub('account_id', value || null)}
+                busy={busy}
+                separated
+              />
+              <GroupedPickerRow
+                label="Category"
+                symbol="tag"
+                value={subscription.category_id ?? ''}
+                options={[
+                  { id: '', label: 'Any category' },
+                  ...categories.map(({ id: value, name: label }) => ({
+                    id: value,
+                    label,
+                  })),
+                ]}
+                update={(value) => sub('category_id', value || null)}
+                busy={busy}
+                separated
+              />
+            </Panel>
+          </View>
         </>
       ) : mode === 'trade' ? (
         <>
-          <Panel>
-            <Heading>Trade details</Heading>
-            <PickerRow
-              label="Transaction"
-              value={trade.side}
-              options={sides}
-              update={(value) => tx('side', value)}
-              busy={busy}
-            />
-            <Field
-              label="Asset symbol"
-              value={trade.symbol}
-              update={(value) => tx('symbol', value)}
-              busy={busy}
-            />
-            <Field
-              label="Portfolio"
-              value={trade.portfolio}
-              update={(value) => tx('portfolio', value)}
-              busy={busy}
-            />
-            <Field
-              label="Trade date"
-              value={trade.date}
-              update={(value) => tx('date', value)}
-              busy={busy}
-              placeholder="YYYY-MM-DD"
-            />
-          </Panel>
-          <Panel>
-            <Heading>Amount and fees</Heading>
-            <PickerRow
-              label="Currency"
-              value={trade.currency}
-              options={currencies}
-              update={(value) => tx('currency', value)}
-              busy={busy}
-            />
-            <Field
-              label="Quantity"
-              value={trade.quantity}
-              update={(value) => tx('quantity', value)}
-              busy={busy}
-              numeric
-            />
-            <Field
-              label="Unit price"
-              value={trade.price}
-              update={(value) => tx('price', value)}
-              busy={busy}
-              numeric
-            />
-            <Field
-              label="Fee (optional)"
-              value={trade.fee}
-              update={(value) => tx('fee', value)}
-              busy={busy}
-              numeric
-            />
-            {trade.currency === 'USD' && (
-              <Field
-                label="Trade rate · THB per USD"
-                value={trade.fx}
-                update={(value) => tx('fx', value)}
+          <View style={editorStyles.section}>
+            <SectionLabel>Trade details</SectionLabel>
+            <Panel style={editorStyles.card}>
+              <GroupedPickerRow
+                label="Transaction"
+                symbol="arrow.left.arrow.right"
+                value={trade.side}
+                options={sides}
+                update={(value) => tx('side', value)}
+                busy={busy}
+              />
+              <GroupedField
+                label="Asset symbol"
+                symbol="chart.line.uptrend.xyaxis"
+                value={trade.symbol}
+                update={(value) => tx('symbol', value)}
+                busy={busy}
+                placeholder="e.g. VOO"
+                separated
+              />
+              <GroupedField
+                label="Portfolio"
+                symbol="briefcase"
+                value={trade.portfolio}
+                update={(value) => tx('portfolio', value)}
+                busy={busy}
+                placeholder="Main"
+                separated
+              />
+              <GroupedField
+                label="Trade date"
+                symbol="calendar"
+                value={trade.date}
+                update={(value) => tx('date', value)}
+                busy={busy}
+                placeholder="YYYY-MM-DD"
+                separated
+              />
+            </Panel>
+          </View>
+          <View style={editorStyles.section}>
+            <SectionLabel>Amount and fees</SectionLabel>
+            <Panel style={editorStyles.card}>
+              <GroupedPickerRow
+                label="Currency"
+                symbol="coloncurrencysign.circle"
+                value={trade.currency}
+                options={currencies}
+                update={(value) => tx('currency', value)}
+                busy={busy}
+              />
+              <GroupedField
+                label="Quantity"
+                symbol="number"
+                value={trade.quantity}
+                update={(value) => tx('quantity', value)}
                 busy={busy}
                 numeric
+                placeholder="0"
+                separated
+              />
+              <GroupedField
+                label="Unit price"
+                symbol="banknote"
+                value={trade.price}
+                update={(value) => tx('price', value)}
+                busy={busy}
+                numeric
+                placeholder="0.00"
+                separated
+              />
+              <GroupedField
+                label="Fee (optional)"
+                symbol="percent"
+                value={trade.fee}
+                update={(value) => tx('fee', value)}
+                busy={busy}
+                numeric
+                placeholder="0.00"
+                separated
+              />
+              {trade.currency === 'USD' && (
+                <GroupedField
+                  label="Trade rate · THB per USD"
+                  symbol="arrow.left.arrow.right"
+                  value={trade.fx}
+                  update={(value) => tx('fx', value)}
+                  busy={busy}
+                  numeric
+                  placeholder="0.00"
+                  separated
+                />
+              )}
+            </Panel>
+          </View>
+        </>
+      ) : (
+        <View style={editorStyles.section}>
+          <SectionLabel>{symbol || 'Market price'}</SectionLabel>
+          <Panel style={editorStyles.card}>
+            {!symbol && (
+              <GroupedField
+                label="Asset symbol"
+                symbol="chart.line.uptrend.xyaxis"
+                value={quote.symbol}
+                update={(value) => price('symbol', value)}
+                busy={busy}
+                placeholder="e.g. VOO"
+              />
+            )}
+            {!currency && (
+              <GroupedPickerRow
+                label="Currency"
+                symbol="coloncurrencysign.circle"
+                value={quote.currency}
+                options={currencies}
+                update={(value) => price('currency', value)}
+                busy={busy}
+                separated={!symbol}
+              />
+            )}
+            <GroupedField
+              label={`Price per unit · ${quote.currency}`}
+              symbol="banknote"
+              value={quote.price}
+              update={(value) => price('price', value)}
+              busy={busy}
+              numeric
+              placeholder="0.00"
+              separated={!symbol || !currency}
+            />
+            <GroupedField
+              label="Price date"
+              symbol="calendar"
+              value={quote.date}
+              update={(value) => price('date', value)}
+              busy={busy}
+              placeholder="YYYY-MM-DD"
+              separated
+            />
+            {quote.currency === 'USD' && (
+              <GroupedField
+                label="Current THB per USD"
+                symbol="arrow.left.arrow.right"
+                value={quote.fx}
+                update={(value) => price('fx', value)}
+                busy={busy}
+                numeric
+                placeholder="0.00"
+                separated
               />
             )}
           </Panel>
-        </>
-      ) : (
-        <Panel>
-          <Heading>{symbol || 'Market price'}</Heading>
-          {!symbol && (
-            <Field
-              label="Asset symbol"
-              value={quote.symbol}
-              update={(value) => price('symbol', value)}
-              busy={busy}
-            />
-          )}
-          {!currency && (
-            <PickerRow
-              label="Currency"
-              value={quote.currency}
-              options={currencies}
-              update={(value) => price('currency', value)}
-              busy={busy}
-            />
-          )}
-          <Field
-            label={`Price per unit · ${quote.currency}`}
-            value={quote.price}
-            update={(value) => price('price', value)}
-            busy={busy}
-            numeric
-          />
-          <Field
-            label="Price date"
-            value={quote.date}
-            update={(value) => price('date', value)}
-            busy={busy}
-            placeholder="YYYY-MM-DD"
-          />
-          {quote.currency === 'USD' && (
-            <Field
-              label="Current THB per USD"
-              value={quote.fx}
-              update={(value) => price('fx', value)}
-              busy={busy}
-              numeric
-            />
-          )}
-        </Panel>
+        </View>
+      )}
+      {snapshot && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ disabled: busy }}
+          disabled={busy}
+          onPress={() => void save()}
+          style={({ pressed }) => [
+            editorStyles.savePill,
+            {
+              backgroundColor: color.ink,
+              opacity: pressed || busy ? 0.65 : 1,
+            },
+          ]}
+        >
+          <Text style={[editorStyles.savePillText, { color: color.panel }]}>
+            {busy ? 'Saving…' : saveLabel}
+          </Text>
+        </Pressable>
       )}
     </Screen>
   );
 }
+
+const editorStyles = StyleSheet.create({
+  page: {
+    gap: 16,
+    paddingTop: 12,
+    paddingBottom: 32,
+  },
+  section: {
+    gap: 6,
+  },
+  sectionLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    paddingHorizontal: 4,
+  },
+  card: {
+    borderRadius: 22,
+    padding: 0,
+    gap: 0,
+    overflow: 'hidden',
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    minHeight: 58,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  iconBadge: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  rowContent: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  rowLabel: {
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  input: {
+    fontSize: 16,
+    fontWeight: '500',
+    paddingVertical: 2,
+    paddingHorizontal: 0,
+    minHeight: 24,
+  },
+  pickerValue: {
+    fontSize: 16,
+    fontWeight: '500',
+    paddingVertical: 2,
+  },
+  errorCard: {
+    borderRadius: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+  },
+  errorText: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  savePill: {
+    minHeight: 52,
+    borderRadius: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 4,
+  },
+  savePillText: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+});
