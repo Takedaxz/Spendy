@@ -607,7 +607,13 @@ async function recordTransaction(
   const note = command.note.trim();
   const merchant =
     command.kind === 'refund' ? '' : (command.merchant?.trim() ?? '');
-  if (amount === 0 || note.length > 160 || merchant.length > 100)
+  const allowZeroExpense =
+    command.kind === 'expense' && !('splits' in command) && amount === 0;
+  if (
+    (!allowZeroExpense && amount === 0) ||
+    note.length > 160 ||
+    merchant.length > 100
+  )
     throw new Error(
       'Enter a positive amount, a note up to 160 characters, and a merchant up to 100 characters.',
     );

@@ -145,22 +145,137 @@ final class InteractivePrivacy: NSObject {
                     continue
                 }
                 let shield = UIView(frame: window.bounds)
-                shield.backgroundColor = .systemBackground
+                shield.backgroundColor = UIColor { traits in
+                    traits.userInterfaceStyle == .dark
+                        ? UIColor(red: 11/255, green: 17/255, blue: 32/255, alpha: 1)
+                        : UIColor(red: 245/255, green: 247/255, blue: 251/255, alpha: 1)
+                }
                 shield.autoresizingMask = [.flexibleWidth, .flexibleHeight]
                 shield.accessibilityViewIsModal = true
+
+                let logoView = UIImageView(image: Self.makeLogoImage())
+                logoView.translatesAutoresizingMaskIntoConstraints = false
+                logoView.layer.cornerRadius = 21
+                logoView.layer.cornerCurve = .continuous
+                logoView.clipsToBounds = true
+                logoView.contentMode = .scaleAspectFit
+
                 let title = UILabel()
-                title.translatesAutoresizingMaskIntoConstraints = false
                 title.text = "Spendy"
-                title.textColor = .label
-                title.font = .preferredFont(forTextStyle: .title1)
-                shield.addSubview(title)
+                title.textColor = UIColor { traits in
+                    traits.userInterfaceStyle == .dark
+                        ? UIColor(red: 245/255, green: 247/255, blue: 251/255, alpha: 1)
+                        : UIColor(red: 15/255, green: 23/255, blue: 42/255, alpha: 1)
+                }
+                title.font = .systemFont(ofSize: 28, weight: .bold)
+
+                let subtitle = UILabel()
+                subtitle.text = "your spending buddy"
+                subtitle.textColor = UIColor { traits in
+                    traits.userInterfaceStyle == .dark
+                        ? UIColor(red: 148/255, green: 163/255, blue: 184/255, alpha: 1)
+                        : UIColor(red: 100/255, green: 116/255, blue: 139/255, alpha: 1)
+                }
+                subtitle.font = .systemFont(ofSize: 14, weight: .medium)
+
+                let textStack = UIStackView(arrangedSubviews: [title, subtitle])
+                textStack.axis = .vertical
+                textStack.alignment = .center
+                textStack.spacing = 2
+
+                let stack = UIStackView(arrangedSubviews: [logoView, textStack])
+                stack.translatesAutoresizingMaskIntoConstraints = false
+                stack.axis = .vertical
+                stack.alignment = .center
+                stack.spacing = 14
+                shield.addSubview(stack)
+
                 NSLayoutConstraint.activate([
-                    title.centerXAnchor.constraint(equalTo: shield.centerXAnchor),
-                    title.centerYAnchor.constraint(equalTo: shield.centerYAnchor),
+                    logoView.widthAnchor.constraint(equalToConstant: 84),
+                    logoView.heightAnchor.constraint(equalToConstant: 84),
+                    stack.centerXAnchor.constraint(equalTo: shield.centerXAnchor),
+                    stack.centerYAnchor.constraint(equalTo: shield.centerYAnchor),
                 ])
                 window.addSubview(shield)
                 shields.append(shield)
             }
+        }
+    }
+
+    private static func makeLogoImage() -> UIImage {
+        let asset = UIImageAsset()
+        let light = renderLogo(dark: false)
+        let dark = renderLogo(dark: true)
+        asset.register(light, with: UITraitCollection(userInterfaceStyle: .light))
+        asset.register(dark, with: UITraitCollection(userInterfaceStyle: .dark))
+        return asset.image(with: UITraitCollection.current)
+    }
+
+    private static func renderLogo(dark: Bool) -> UIImage {
+        let size = CGSize(width: 1024, height: 1024)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        return renderer.image { renderCtx in
+            let ctx = renderCtx.cgContext
+            let bg = dark
+                ? UIColor(red: 15/255, green: 23/255, blue: 42/255, alpha: 1)
+                : UIColor(red: 255/255, green: 255/255, blue: 255/255, alpha: 1)
+            bg.setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+
+            let strokeW: CGFloat = 78
+            let r: CGFloat = 122
+            let midY: CGFloat = 512
+            let topY: CGFloat = midY - r * 2
+            let botY: CGFloat = midY + r * 2
+            let leftX: CGFloat = 290
+            let rightX: CGFloat = 734
+
+            UIColor(red: 59/255, green: 91/255, blue: 219/255, alpha: 1).setStroke()
+            ctx.setLineWidth(strokeW)
+
+            let sPath = CGMutablePath()
+            sPath.move(to: CGPoint(x: 560, y: topY))
+            sPath.addLine(to: CGPoint(x: leftX + r, y: topY))
+            sPath.addArc(
+                center: CGPoint(x: leftX + r, y: topY + r),
+                radius: r,
+                startAngle: -.pi / 2,
+                endAngle: .pi / 2,
+                clockwise: true
+            )
+            sPath.addLine(to: CGPoint(x: rightX - r, y: midY))
+            sPath.addArc(
+                center: CGPoint(x: rightX - r, y: botY - r),
+                radius: r,
+                startAngle: -.pi / 2,
+                endAngle: .pi / 2,
+                clockwise: false
+            )
+            sPath.addLine(to: CGPoint(x: leftX + 2, y: botY))
+            ctx.addPath(sPath)
+            ctx.strokePath()
+
+            let smileColor = dark
+                ? UIColor(red: 245/255, green: 247/255, blue: 251/255, alpha: 1)
+                : UIColor(red: 15/255, green: 23/255, blue: 42/255, alpha: 1)
+            smileColor.setStroke()
+            ctx.setLineWidth(48)
+            let smile = CGMutablePath()
+            smile.move(to: CGPoint(x: 344, y: 616))
+            smile.addQuadCurve(to: CGPoint(x: 534, y: 616), control: CGPoint(x: 439, y: 680))
+            ctx.addPath(smile)
+            ctx.strokePath()
+
+            UIColor(red: 16/255, green: 185/255, blue: 129/255, alpha: 1).setFill()
+            let dotR: CGFloat = 56
+            let dotCenter = CGPoint(x: 696, y: topY + 4)
+            ctx.fillEllipse(in: CGRect(x: dotCenter.x - dotR, y: dotCenter.y - dotR, width: dotR * 2, height: dotR * 2))
         }
     }
 }

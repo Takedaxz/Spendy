@@ -42,6 +42,7 @@ import {
   newManualCommandID,
   submitManualCommand,
 } from '../services/manual-ledger';
+import { activityBadge } from './activity-badge';
 import { Action, Heading, Notice, Panel, Row, usePalette } from './spendy';
 
 const modes = [
@@ -147,6 +148,62 @@ function Options({
   );
 }
 
+const fieldTones: Partial<
+  Record<
+    SFSymbol,
+    { lightBg: string; darkBg: string; lightTint: string; darkTint: string }
+  >
+> = {
+  'building.columns': {
+    lightBg: '#E7F8F2',
+    darkBg: '#0F2E26',
+    lightTint: '#10B981',
+    darkTint: '#34D399',
+  },
+  storefront: {
+    lightBg: '#EDF1FD',
+    darkBg: '#1A2444',
+    lightTint: '#3B5BDB',
+    darkTint: '#8CA3FF',
+  },
+  tag: {
+    lightBg: '#F1E9FC',
+    darkBg: '#2C2040',
+    lightTint: '#6D3EB8',
+    darkTint: '#C4A0F8',
+  },
+  calendar: {
+    lightBg: '#FEF3D1',
+    darkBg: '#3A2F16',
+    lightTint: '#D97706',
+    darkTint: '#FBBF24',
+  },
+  'note.text': {
+    lightBg: '#F1F5F9',
+    darkBg: '#1E293B',
+    lightTint: '#64748B',
+    darkTint: '#94A3B8',
+  },
+  'arrow.right': {
+    lightBg: '#EDF1FD',
+    darkBg: '#1A2444',
+    lightTint: '#3B5BDB',
+    darkTint: '#8CA3FF',
+  },
+  'arrow.uturn.backward': {
+    lightBg: '#E7F8F2',
+    darkBg: '#0F2E26',
+    lightTint: '#10B981',
+    darkTint: '#34D399',
+  },
+  banknote: {
+    lightBg: '#FEECEC',
+    darkBg: '#3B1D24',
+    lightTint: '#EF4444',
+    darkTint: '#F87171',
+  },
+};
+
 function FieldMark({
   symbol,
   colors,
@@ -154,17 +211,28 @@ function FieldMark({
   symbol: SFSymbol;
   colors: Palette;
 }): ReactElement {
+  const dark = useColorScheme() === 'dark';
+  const tone = fieldTones[symbol];
   return (
     <View
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
-      style={[styles.fieldMark, { backgroundColor: colors.ink + '0C' }]}
+      style={[
+        styles.fieldMark,
+        {
+          backgroundColor: tone
+            ? dark
+              ? tone.darkBg
+              : tone.lightBg
+            : colors.ink + '0C',
+        },
+      ]}
     >
       <SymbolView
         name={symbol}
         size={15}
         weight="medium"
-        tintColor={colors.ink}
+        tintColor={tone ? (dark ? tone.darkTint : tone.lightTint) : colors.ink}
       />
     </View>
   );
@@ -262,10 +330,13 @@ function ChoiceField({
 }): ReactElement {
   const [expanded, setExpanded] = useState(false);
   const [query, setQuery] = useState('');
+  const dark = useColorScheme() === 'dark';
+  const palette = usePalette();
   const chosen = options.find(({ id }) => id === selected);
   const visible = options.filter((option) =>
     option.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()),
   );
+  const isCategoryPicker = label.toLowerCase().includes('category');
 
   function close(): void {
     setExpanded(false);
@@ -330,28 +401,56 @@ function ChoiceField({
             style={[
               styles.screen,
               styles.picker,
-              { backgroundColor: colors.background },
+              { backgroundColor: palette.canvas },
             ]}
           >
-            <View style={styles.row}>
-              <Heading>{label}</Heading>
-              <Action label="Done" onPress={close} />
+            <View style={styles.pickerHeader}>
+              <Text style={[styles.pickerTitle, { color: palette.ink }]}>
+                {label}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={close}
+                style={({ pressed }) => [
+                  styles.pickerDonePill,
+                  {
+                    backgroundColor: palette.panel,
+                    opacity: pressed ? 0.65 : 1,
+                  },
+                ]}
+              >
+                <Text
+                  style={[styles.pickerDoneText, { color: palette.accent }]}
+                >
+                  Done
+                </Text>
+              </Pressable>
             </View>
             {options.length > 5 && (
-              <TextInput
-                accessibilityLabel={`Search ${label.toLocaleLowerCase()}`}
-                placeholder="Search by name"
-                placeholderTextColor={colors.muted}
-                clearButtonMode="while-editing"
-                autoCapitalize="none"
-                autoCorrect={false}
-                value={query}
-                onChangeText={setQuery}
+              <View
                 style={[
-                  styles.input,
-                  { backgroundColor: colors.surface, color: colors.ink },
+                  styles.pickerSearchBox,
+                  { backgroundColor: palette.panel },
                 ]}
-              />
+              >
+                <SymbolView
+                  name="magnifyingglass"
+                  size={15}
+                  weight="medium"
+                  tintColor={palette.muted}
+                />
+                <TextInput
+                  accessibilityLabel={`Search ${label.toLocaleLowerCase()}`}
+                  placeholder="Search by name"
+                  placeholderTextColor={palette.muted}
+                  clearButtonMode="while-editing"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  value={query}
+                  onChangeText={setQuery}
+                  style={[styles.pickerSearchInput, { color: palette.ink }]}
+                />
+              </View>
             )}
             <FlatList
               data={visible}
@@ -359,36 +458,82 @@ function ChoiceField({
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode="on-drag"
               automaticallyAdjustKeyboardInsets
-              ItemSeparatorComponent={PickerSeparator}
+              contentContainerStyle={styles.pickerListContent}
               ListEmptyComponent={
-                <Notice>No matches. Try a different name.</Notice>
+                <View style={styles.pickerEmpty}>
+                  <Notice>No matches. Try a different name.</Notice>
+                </View>
               }
-              renderItem={({ item: { id, label: title } }) => (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: id === selected }}
-                  onPress={() => {
-                    onSelect(id);
-                    close();
-                  }}
-                  style={({ pressed }) => [
-                    styles.choice,
-                    {
-                      backgroundColor: colors.surface,
-                      opacity: pressed ? 0.65 : 1,
-                    },
-                  ]}
-                >
-                  <Text style={[styles.choiceLabel, { color: colors.ink }]}>
-                    {title}
-                  </Text>
-                  {id === selected && (
-                    <Text accessible={false} style={{ color: colors.accent }}>
-                      ✓
+              renderItem={({ item: { id, label: title }, index }) => {
+                const isFirst = index === 0;
+                const isLast = index === visible.length - 1;
+                const isSelected = id === selected;
+                const badge = isCategoryPicker
+                  ? activityBadge('expense', title, title, dark)
+                  : undefined;
+                return (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isSelected }}
+                    onPress={() => {
+                      onSelect(id);
+                      close();
+                    }}
+                    style={({ pressed }) => [
+                      styles.pickerRow,
+                      {
+                        backgroundColor: palette.panel,
+                        borderTopLeftRadius: isFirst ? 22 : 0,
+                        borderTopRightRadius: isFirst ? 22 : 0,
+                        borderBottomLeftRadius: isLast ? 22 : 0,
+                        borderBottomRightRadius: isLast ? 22 : 0,
+                        opacity: pressed ? 0.65 : 1,
+                      },
+                      !isFirst && {
+                        borderTopWidth: StyleSheet.hairlineWidth,
+                        borderTopColor: palette.line,
+                      },
+                    ]}
+                  >
+                    {badge && (
+                      <View
+                        accessibilityElementsHidden
+                        importantForAccessibility="no-hide-descendants"
+                        style={[
+                          styles.pickerBadge,
+                          { backgroundColor: badge.bg },
+                        ]}
+                      >
+                        <SymbolView
+                          name={badge.symbol}
+                          size={14}
+                          weight="medium"
+                          tintColor={badge.tint}
+                        />
+                      </View>
+                    )}
+                    <Text
+                      style={[
+                        styles.choiceLabel,
+                        {
+                          color: palette.ink,
+                          fontWeight: isSelected ? '600' : '400',
+                        },
+                      ]}
+                    >
+                      {title}
                     </Text>
-                  )}
-                </Pressable>
-              )}
+                    {isSelected && (
+                      <SymbolView
+                        name="checkmark"
+                        size={14}
+                        weight="semibold"
+                        tintColor={palette.accent}
+                      />
+                    )}
+                  </Pressable>
+                );
+              }}
             />
           </SafeAreaView>
         )}
@@ -1670,78 +1815,278 @@ export default function ManualLedgerScreen({
                   {showAmountHero && (
                     <View
                       style={[
-                        styles.splitSwitch,
+                        styles.splitCard,
                         { backgroundColor: entrySurface },
                       ]}
                     >
-                      <View style={styles.groupFieldBody}>
-                        <Text style={[styles.groupValue, ink]}>
-                          Split across categories
-                        </Text>
-                        <Text style={{ color: colors.muted, fontSize: 13 }}>
-                          {amountLabel
-                            ? `Divide ${amountLabel} across categories`
-                            : 'Divide this expense across categories'}
-                        </Text>
+                      <View style={styles.splitHeaderRow}>
+                        <View style={styles.groupFieldBody}>
+                          <Text style={[styles.groupValue, ink]}>
+                            Split across categories
+                          </Text>
+                          <Text style={{ color: colors.muted, fontSize: 13 }}>
+                            {amountLabel
+                              ? `Divide ${amountLabel} across categories`
+                              : 'Divide this expense across categories'}
+                          </Text>
+                        </View>
+                        <Switch
+                          accessibilityLabel="Split across categories"
+                          value={splits.length > 0}
+                          onValueChange={toggleSplit}
+                          disabled={busy}
+                          trackColor={{ true: palette.positive }}
+                        />
                       </View>
-                      <Switch
-                        accessibilityLabel="Split across categories"
-                        value={splits.length > 0}
-                        onValueChange={toggleSplit}
-                        disabled={busy}
-                      />
+                      {splits.length > 0 &&
+                        (() => {
+                          let targetMinor = 0;
+                          try {
+                            if (amount.trim()) targetMinor = parseBaht(amount);
+                          } catch {
+                            targetMinor = 0;
+                          }
+                          let splitSum = 0;
+                          for (const s of splits) {
+                            try {
+                              if (s.amount.trim())
+                                splitSum += parseBaht(s.amount);
+                            } catch {
+                              continue;
+                            }
+                          }
+                          const remaining = targetMinor - splitSum;
+                          const exact = targetMinor > 0 && remaining === 0;
+                          const over = remaining < 0;
+                          return (
+                            <View
+                              style={[
+                                styles.splitItemsWrap,
+                                { borderTopColor: palette.line },
+                              ]}
+                            >
+                              <View style={styles.splitMetaRow}>
+                                <Text
+                                  style={{
+                                    color: colors.muted,
+                                    fontSize: 13,
+                                    fontWeight: '500',
+                                  }}
+                                >
+                                  Split items
+                                </Text>
+                                <View
+                                  style={[
+                                    styles.remainingPill,
+                                    {
+                                      backgroundColor: over
+                                        ? palette.spend + '1A'
+                                        : exact
+                                          ? palette.positive + '1A'
+                                          : palette.accent + '14',
+                                    },
+                                  ]}
+                                >
+                                  <Text
+                                    style={[
+                                      styles.remainingText,
+                                      {
+                                        color: over
+                                          ? palette.spend
+                                          : exact
+                                            ? palette.positive
+                                            : palette.ink,
+                                      },
+                                    ]}
+                                  >
+                                    {exact
+                                      ? 'Matched'
+                                      : `Remaining ${formatSatang(remaining)}`}
+                                  </Text>
+                                </View>
+                              </View>
+                              {splits.map((split, index) => (
+                                <View key={split.rowId} style={styles.splitRow}>
+                                  <View
+                                    style={[
+                                      styles.splitIndex,
+                                      { backgroundColor: colors.ink + '0C' },
+                                    ]}
+                                  >
+                                    <Text
+                                      style={{
+                                        color: colors.muted,
+                                        fontSize: 12,
+                                        fontWeight: '600',
+                                      }}
+                                    >
+                                      {index + 1}
+                                    </Text>
+                                  </View>
+                                  <View style={styles.splitRowBody}>
+                                    <ChoiceField
+                                      label={`Split ${index + 1} category`}
+                                      options={categories}
+                                      selected={split.categoryId}
+                                      onSelect={(id) =>
+                                        setSplits((current) =>
+                                          current.map((row) =>
+                                            row.rowId === split.rowId
+                                              ? { ...row, categoryId: id }
+                                              : row,
+                                          ),
+                                        )
+                                      }
+                                      colors={colors}
+                                    />
+                                    <View style={styles.splitAmountRow}>
+                                      <View
+                                        style={[
+                                          styles.splitAmountBox,
+                                          { borderColor: palette.line },
+                                        ]}
+                                      >
+                                        <Text
+                                          style={{
+                                            color: colors.muted,
+                                            fontSize: 14,
+                                            fontWeight: '600',
+                                          }}
+                                        >
+                                          ฿
+                                        </Text>
+                                        <TextInput
+                                          accessibilityLabel={`Split ${index + 1} amount in baht`}
+                                          keyboardType="decimal-pad"
+                                          placeholder="0.00"
+                                          placeholderTextColor={colors.muted}
+                                          value={split.amount}
+                                          onChangeText={(value) =>
+                                            setSplits((current) =>
+                                              current.map((row) =>
+                                                row.rowId === split.rowId
+                                                  ? { ...row, amount: value }
+                                                  : row,
+                                              ),
+                                            )
+                                          }
+                                          style={[styles.splitAmountInput, ink]}
+                                        />
+                                      </View>
+                                      <Pressable
+                                        accessibilityRole="button"
+                                        accessibilityLabel={`Remove split ${index + 1}`}
+                                        onPress={() =>
+                                          setSplits((current) =>
+                                            current.filter(
+                                              (row) =>
+                                                row.rowId !== split.rowId,
+                                            ),
+                                          )
+                                        }
+                                        style={({ pressed }) => [
+                                          styles.splitDelete,
+                                          { opacity: pressed ? 0.5 : 1 },
+                                        ]}
+                                      >
+                                        <SymbolView
+                                          name="trash"
+                                          size={16}
+                                          weight="medium"
+                                          tintColor={colors.muted}
+                                        />
+                                      </Pressable>
+                                    </View>
+                                  </View>
+                                </View>
+                              ))}
+                              <Pressable
+                                accessibilityRole="button"
+                                onPress={() =>
+                                  setSplits([...splits, splitDraft()])
+                                }
+                                style={({ pressed }) => [
+                                  styles.addSplitBtn,
+                                  {
+                                    borderColor: palette.line,
+                                    backgroundColor: palette.canvas,
+                                    opacity: pressed ? 0.65 : 1,
+                                  },
+                                ]}
+                              >
+                                <SymbolView
+                                  name="plus"
+                                  size={14}
+                                  weight="semibold"
+                                  tintColor={palette.accent}
+                                />
+                                <Text
+                                  style={[
+                                    styles.addSplitLabel,
+                                    { color: palette.accent },
+                                  ]}
+                                >
+                                  Add another split
+                                </Text>
+                              </Pressable>
+                            </View>
+                          );
+                        })()}
                     </View>
                   )}
-                  {splits.map((split, index) => (
-                    <View
-                      key={split.rowId}
-                      style={[
-                        styles.panel,
-                        { backgroundColor: colors.surface },
-                      ]}
-                    >
-                      <Text style={ink}>Split {index + 1}</Text>
-                      <ChoiceField
-                        label={`Split ${index + 1} category`}
-                        options={categories}
-                        selected={split.categoryId}
-                        onSelect={(id) =>
-                          setSplits((current) =>
-                            current.map((row) =>
-                              row.rowId === split.rowId
-                                ? { ...row, categoryId: id }
-                                : row,
-                            ),
-                          )
-                        }
-                        colors={colors}
-                      />
-                      <Field
-                        label={`Split ${index + 1} amount in baht`}
-                        value={split.amount}
-                        change={(value) =>
-                          setSplits((current) =>
-                            current.map((row) =>
-                              row.rowId === split.rowId
-                                ? { ...row, amount: value }
-                                : row,
-                            ),
-                          )
-                        }
-                        colors={colors}
-                        numeric
-                      />
-                      <Button
-                        title={`Remove split ${index + 1}`}
-                        onPress={() =>
-                          setSplits((current) =>
-                            current.filter((row) => row.rowId !== split.rowId),
-                          )
-                        }
-                      />
-                    </View>
-                  ))}
-                  {(!showAmountHero || splits.length > 0) && (
+                  {!showAmountHero &&
+                    splits.map((split, index) => (
+                      <View
+                        key={split.rowId}
+                        style={[
+                          styles.panel,
+                          { backgroundColor: colors.surface },
+                        ]}
+                      >
+                        <Text style={ink}>Split {index + 1}</Text>
+                        <ChoiceField
+                          label={`Split ${index + 1} category`}
+                          options={categories}
+                          selected={split.categoryId}
+                          onSelect={(id) =>
+                            setSplits((current) =>
+                              current.map((row) =>
+                                row.rowId === split.rowId
+                                  ? { ...row, categoryId: id }
+                                  : row,
+                              ),
+                            )
+                          }
+                          colors={colors}
+                        />
+                        <Field
+                          label={`Split ${index + 1} amount in baht`}
+                          value={split.amount}
+                          change={(value) =>
+                            setSplits((current) =>
+                              current.map((row) =>
+                                row.rowId === split.rowId
+                                  ? { ...row, amount: value }
+                                  : row,
+                              ),
+                            )
+                          }
+                          colors={colors}
+                          numeric
+                        />
+                        <Button
+                          title={`Remove split ${index + 1}`}
+                          onPress={() =>
+                            setSplits((current) =>
+                              current.filter(
+                                (row) => row.rowId !== split.rowId,
+                              ),
+                            )
+                          }
+                        />
+                      </View>
+                    ))}
+                  {!showAmountHero && (
                     <Button
                       title={
                         splits.length
@@ -2110,13 +2455,101 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     overflow: 'hidden',
   },
-  splitSwitch: {
+  splitCard: {
+    borderRadius: 22,
+    borderCurve: 'continuous',
+    overflow: 'hidden',
+  },
+  splitHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    borderRadius: 20,
-    borderCurve: 'continuous',
-    padding: 14,
+    padding: 15,
+  },
+  splitItemsWrap: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 14,
+    paddingTop: 12,
+    paddingBottom: 14,
+    gap: 12,
+  },
+  splitMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  remainingPill: {
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  remainingText: {
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    fontSize: 12,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  splitRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  splitIndex: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 12,
+    flexShrink: 0,
+  },
+  splitRowBody: {
+    flex: 1,
+    minWidth: 0,
+    gap: 8,
+  },
+  splitAmountRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  splitAmountBox: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    minHeight: 42,
+  },
+  splitAmountInput: {
+    flex: 1,
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    fontSize: 15,
+    fontVariant: ['tabular-nums'],
+    paddingVertical: 6,
+  },
+  splitDelete: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addSplitBtn: {
+    minHeight: 44,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  addSplitLabel: {
+    fontSize: 14,
+    fontWeight: '600',
   },
   entrySave: {
     minHeight: 48,
@@ -2124,6 +2557,63 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 12,
     justifyContent: 'center',
+  },
+  pickerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  pickerTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    letterSpacing: -0.3,
+  },
+  pickerDonePill: {
+    borderRadius: 18,
+    minHeight: 36,
+    paddingHorizontal: 15,
+    justifyContent: 'center',
+  },
+  pickerDoneText: {
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  pickerSearchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderRadius: 16,
+    paddingHorizontal: 13,
+    minHeight: 44,
+  },
+  pickerSearchInput: {
+    flex: 1,
+    fontSize: 15,
+    paddingVertical: 8,
+  },
+  pickerListContent: {
+    paddingBottom: 24,
+  },
+  pickerEmpty: {
+    paddingVertical: 16,
+    paddingHorizontal: 4,
+  },
+  pickerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    minHeight: 54,
+    paddingHorizontal: 15,
+    paddingVertical: 10,
+  },
+  pickerBadge: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
   },
   field: { gap: 5 },
   choice: {

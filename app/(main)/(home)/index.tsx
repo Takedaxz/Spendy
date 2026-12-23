@@ -30,6 +30,7 @@ import {
   loadTracking,
   type TrackingSnapshot,
 } from '../../../src/services/tracking';
+import { accountBadge } from '../../../src/ui/account-icon';
 import { activityBadge } from '../../../src/ui/activity-badge';
 import {
   Action,
@@ -826,6 +827,7 @@ export default function HomeScreen(): ReactElement {
                       snapshot.summary.balances.get(account.id) ?? 0;
                     const amount =
                       account.kind === 'liability' ? -balance : balance;
+                    const badge = accountBadge(account.subtype, dark);
                     return (
                       <HomeItem
                         key={account.id}
@@ -838,6 +840,9 @@ export default function HomeScreen(): ReactElement {
                           pathname: '/account/[id]',
                           params: { id: account.id },
                         }}
+                        symbol={badge.symbol}
+                        badgeBg={badge.bg}
+                        badgeTint={badge.tint}
                         tone={amount < 0 ? 'spend' : undefined}
                       />
                     );

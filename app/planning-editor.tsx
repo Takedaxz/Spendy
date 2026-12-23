@@ -85,11 +85,103 @@ const sides: Option<TradeDraft['side']>[] = [
   { id: 'sell', label: 'Sell' },
 ];
 
+const badgeTones: Partial<
+  Record<
+    SFSymbol,
+    { lightBg: string; darkBg: string; lightTint: string; darkTint: string }
+  >
+> = {
+  repeat: {
+    lightBg: '#EDF1FD',
+    darkBg: '#1A2444',
+    lightTint: '#3B5BDB',
+    darkTint: '#8CA3FF',
+  },
+  banknote: {
+    lightBg: '#E7F8F2',
+    darkBg: '#0F2E26',
+    lightTint: '#10B981',
+    darkTint: '#34D399',
+  },
+  'coloncurrencysign.circle': {
+    lightBg: '#EDF1FD',
+    darkBg: '#1A2444',
+    lightTint: '#3B5BDB',
+    darkTint: '#8CA3FF',
+  },
+  'arrow.left.arrow.right': {
+    lightBg: '#EDF1FD',
+    darkBg: '#1A2444',
+    lightTint: '#3B5BDB',
+    darkTint: '#8CA3FF',
+  },
+  'calendar.badge.clock': {
+    lightBg: '#FEF3D1',
+    darkBg: '#3A2F16',
+    lightTint: '#D97706',
+    darkTint: '#FBBF24',
+  },
+  calendar: {
+    lightBg: '#FEF3D1',
+    darkBg: '#3A2F16',
+    lightTint: '#D97706',
+    darkTint: '#FBBF24',
+  },
+  'checkmark.circle': {
+    lightBg: '#E7F8F2',
+    darkBg: '#0F2E26',
+    lightTint: '#10B981',
+    darkTint: '#34D399',
+  },
+  magnifyingglass: {
+    lightBg: '#F1F5F9',
+    darkBg: '#1E293B',
+    lightTint: '#64748B',
+    darkTint: '#94A3B8',
+  },
+  'building.columns': {
+    lightBg: '#F1E9FC',
+    darkBg: '#2C2040',
+    lightTint: '#6D3EB8',
+    darkTint: '#C4A0F8',
+  },
+  tag: {
+    lightBg: '#F1E9FC',
+    darkBg: '#2C2040',
+    lightTint: '#6D3EB8',
+    darkTint: '#C4A0F8',
+  },
+  'chart.line.uptrend.xyaxis': {
+    lightBg: '#E7F8F2',
+    darkBg: '#0F2E26',
+    lightTint: '#10B981',
+    darkTint: '#34D399',
+  },
+  briefcase: {
+    lightBg: '#EDF1FD',
+    darkBg: '#1A2444',
+    lightTint: '#3B5BDB',
+    darkTint: '#8CA3FF',
+  },
+  number: {
+    lightBg: '#F1F5F9',
+    darkBg: '#1E293B',
+    lightTint: '#64748B',
+    darkTint: '#94A3B8',
+  },
+  percent: {
+    lightBg: '#FEECEC',
+    darkBg: '#3B1D24',
+    lightTint: '#EF4444',
+    darkTint: '#F87171',
+  },
+};
+
 function SectionLabel({ children }: { children: string }): ReactElement {
   const color = usePalette();
   return (
     <Text style={[editorStyles.sectionLabel, { color: color.muted }]}>
-      {children}
+      {children.toUpperCase()}
     </Text>
   );
 }
@@ -97,19 +189,28 @@ function SectionLabel({ children }: { children: string }): ReactElement {
 function IconBadge({ symbol }: { symbol: SFSymbol }): ReactElement {
   const color = usePalette();
   const dark = useColorScheme() === 'dark';
+  const tone = badgeTones[symbol];
   return (
     <View
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
       style={[
         editorStyles.iconBadge,
-        { backgroundColor: dark ? '#2C2C2E' : '#F2F2F7' },
+        {
+          backgroundColor: tone
+            ? dark
+              ? tone.darkBg
+              : tone.lightBg
+            : dark
+              ? '#24324D'
+              : '#F1F5F9',
+        },
       ]}
     >
       <SymbolView
         name={symbol}
         size={15}
-        tintColor={color.ink}
+        tintColor={tone ? (dark ? tone.darkTint : tone.lightTint) : color.ink}
         weight="medium"
       />
     </View>
@@ -286,6 +387,13 @@ export default function PlanningEditor(): ReactElement {
         if (existing) {
           setOriginal(existing);
           setTrade(existing);
+        } else if (mode === 'trade' && symbol) {
+          setTrade({
+            ...initialTrade(),
+            symbol: symbol.trim().toUpperCase(),
+            currency:
+              currency === 'THB' || currency === 'USD' ? currency : 'USD',
+          });
         }
         if (
           mode === 'quote' &&
@@ -439,6 +547,92 @@ export default function PlanningEditor(): ReactElement {
         )
       ) : mode === 'subscription' ? (
         <>
+          <Panel style={editorStyles.heroCard}>
+            <View style={editorStyles.heroTop}>
+              <View style={editorStyles.heroIdentity}>
+                <View
+                  style={[
+                    editorStyles.heroBadge,
+                    { backgroundColor: dark ? '#0F2E26' : '#E7F8F2' },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      editorStyles.heroBadgeText,
+                      { color: dark ? '#34D399' : '#10B981' },
+                    ]}
+                  >
+                    {(subscription.name.trim()[0] ?? 'S').toUpperCase()}
+                  </Text>
+                </View>
+                <Text
+                  numberOfLines={1}
+                  style={[editorStyles.heroName, { color: color.ink }]}
+                >
+                  {subscription.name.trim() || 'New subscription'}
+                </Text>
+              </View>
+              <View
+                style={[
+                  editorStyles.statusPill,
+                  {
+                    backgroundColor:
+                      subscription.status === 'active'
+                        ? dark
+                          ? '#0F2E26'
+                          : '#E7F8F2'
+                        : subscription.status === 'paused'
+                          ? dark
+                            ? '#3A2F16'
+                            : '#FEF3D1'
+                          : dark
+                            ? '#1E293B'
+                            : '#F1F5F9',
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    editorStyles.statusDot,
+                    {
+                      backgroundColor:
+                        subscription.status === 'active'
+                          ? color.positive
+                          : subscription.status === 'paused'
+                            ? color.warning
+                            : color.muted,
+                    },
+                  ]}
+                />
+                <Text
+                  style={[
+                    editorStyles.statusPillText,
+                    {
+                      color:
+                        subscription.status === 'active'
+                          ? color.positive
+                          : subscription.status === 'paused'
+                            ? color.warning
+                            : color.muted,
+                    },
+                  ]}
+                >
+                  {subscription.status === 'active'
+                    ? 'Active'
+                    : subscription.status === 'paused'
+                      ? 'Paused'
+                      : 'Cancelled'}
+                </Text>
+              </View>
+            </View>
+            <Text style={[editorStyles.heroAmount, { color: color.ink }]}>
+              {subscription.currency === 'USD' ? '$' : '฿'}
+              {subscription.amount.trim() || '0.00'}
+            </Text>
+            <Text style={[editorStyles.heroMeta, { color: color.muted }]}>
+              {cycles[subscription.cycle].label} · {subscription.currency}
+            </Text>
+          </Panel>
           <View style={editorStyles.section}>
             <SectionLabel>Billing</SectionLabel>
             <Panel style={editorStyles.card}>
@@ -556,17 +750,50 @@ export default function PlanningEditor(): ReactElement {
         </>
       ) : mode === 'trade' ? (
         <>
+          <View
+            style={[
+              editorStyles.sideSwitch,
+              { backgroundColor: dark ? '#1E293B' : '#E2E8F0' },
+            ]}
+          >
+            {sides.map((option) => {
+              const selected = trade.side === option.id;
+              return (
+                <Pressable
+                  key={option.id}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => tx('side', option.id)}
+                  style={({ pressed }) => [
+                    editorStyles.sidePill,
+                    selected && {
+                      backgroundColor:
+                        option.id === 'sell' ? color.spend : color.ink,
+                    },
+                    { opacity: pressed ? 0.7 : 1 },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      editorStyles.sidePillText,
+                      {
+                        color: selected
+                          ? option.id === 'sell'
+                            ? '#FFFFFF'
+                            : color.panel
+                          : color.muted,
+                      },
+                    ]}
+                  >
+                    {option.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
           <View style={editorStyles.section}>
             <SectionLabel>Trade details</SectionLabel>
             <Panel style={editorStyles.card}>
-              <GroupedPickerRow
-                label="Transaction"
-                symbol="arrow.left.arrow.right"
-                value={trade.side}
-                options={sides}
-                update={(value) => tx('side', value)}
-                busy={busy}
-              />
               <GroupedField
                 label="Asset symbol"
                 symbol="chart.line.uptrend.xyaxis"
@@ -574,7 +801,6 @@ export default function PlanningEditor(): ReactElement {
                 update={(value) => tx('symbol', value)}
                 busy={busy}
                 placeholder="e.g. VOO"
-                separated
               />
               <GroupedField
                 label="Portfolio"
@@ -744,9 +970,75 @@ const editorStyles = StyleSheet.create({
     gap: 6,
   },
   sectionLabel: {
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '600',
+    letterSpacing: 0.45,
     paddingHorizontal: 4,
+  },
+  heroCard: {
+    borderRadius: 22,
+    padding: 18,
+    gap: 8,
+  },
+  heroTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  heroIdentity: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    minWidth: 0,
+  },
+  heroBadge: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  heroBadgeText: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  heroName: {
+    flex: 1,
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  statusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderRadius: 12,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    flexShrink: 0,
+  },
+  statusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  statusPillText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  heroAmount: {
+    fontFamily: moneyFont,
+    fontSize: 32,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+    letterSpacing: -1,
+    paddingTop: 4,
+  },
+  heroMeta: {
+    fontSize: 13,
+    fontWeight: '500',
   },
   card: {
     borderRadius: 22,
@@ -813,6 +1105,23 @@ const editorStyles = StyleSheet.create({
   },
   savePillText: {
     fontSize: 16,
+    fontWeight: '600',
+  },
+  sideSwitch: {
+    flexDirection: 'row',
+    borderRadius: 16,
+    padding: 4,
+    gap: 4,
+  },
+  sidePill: {
+    flex: 1,
+    minHeight: 40,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sidePillText: {
+    fontSize: 15,
     fontWeight: '600',
   },
 });

@@ -22,6 +22,7 @@ import {
   TextInput,
   View,
   useColorScheme,
+  useWindowDimensions,
 } from 'react-native';
 import {
   SafeAreaView,
@@ -400,10 +401,111 @@ function MarkdownAnswer({
   return <View style={ai.mdBody}>{nodes}</View>;
 }
 
+function SwipeableChatRow({
+  session,
+  isActive,
+  separated,
+  rowWidth,
+  onOpen,
+  onDelete,
+}: {
+  session: StoredChatSession;
+  isActive: boolean;
+  separated: boolean;
+  rowWidth: number;
+  onOpen: () => void;
+  onDelete: () => void;
+}): ReactElement {
+  const color = usePalette();
+  const swipeRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  return (
+    <View
+      style={[
+        separated && {
+          borderTopWidth: StyleSheet.hairlineWidth,
+          borderTopColor: color.line,
+        },
+        ai.swipeWrap,
+      ]}
+    >
+      <ScrollView
+        ref={swipeRef}
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        bounces={false}
+        snapToOffsets={[0, 84]}
+        decelerationRate="fast"
+        contentContainerStyle={ai.swipeContent}
+      >
+        <Pressable
+          accessibilityRole="button"
+          onPress={onOpen}
+          style={({ pressed }) => [
+            ai.chatRow,
+            {
+              width: rowWidth,
+              backgroundColor: color.panel,
+              opacity: pressed ? 0.65 : 1,
+            },
+          ]}
+        >
+          <View style={ai.chatRowMain}>
+            <Text
+              numberOfLines={1}
+              style={[
+                ai.chatRowTitle,
+                { color: color.ink },
+                isActive && { fontWeight: '700' },
+              ]}
+            >
+              {session.title}
+            </Text>
+            <Text style={[ai.caption, { color: color.muted }]}>
+              {session.turns.length}{' '}
+              {session.turns.length === 1 ? 'turn' : 'turns'} ·{' '}
+              {chatDateFmt.format(new Date(session.updatedAt))}
+            </Text>
+          </View>
+          {isActive && (
+            <SymbolView
+              name="checkmark"
+              size={14}
+              weight="semibold"
+              tintColor={color.accent}
+            />
+          )}
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Delete ${session.title}`}
+          onPress={() => {
+            swipeRef.current?.scrollTo({ x: 0, animated: false });
+            onDelete();
+          }}
+          style={({ pressed }) => [
+            ai.swipeDeleteBtn,
+            { backgroundColor: color.spend, opacity: pressed ? 0.75 : 1 },
+          ]}
+        >
+          <SymbolView
+            name="trash"
+            size={16}
+            weight="semibold"
+            tintColor="#FFFFFF"
+          />
+          <Text style={ai.swipeDeleteLabel}>Delete</Text>
+        </Pressable>
+      </ScrollView>
+    </View>
+  );
+}
+
 export default function AIScreen(): ReactElement {
   const router = useRouter();
   const color = usePalette();
   const dark = useColorScheme() === 'dark';
+  const { width: windowWidth } = useWindowDimensions();
+  const drawerRowWidth = Math.max(240, windowWidth - 32);
   const insets = useSafeAreaInsets();
   const [keyboardOffset, setKeyboardOffset] = useState(0);
   const ledger = useLedger();
@@ -1625,70 +1727,17 @@ export default function AIScreen(): ReactElement {
               </Panel>
             ) : (
               <Panel style={ai.starterList}>
-                {savedChats.map((session, index) => {
-                  const isActive = session.id === activeSessionId;
-                  return (
-                    <View
-                      key={session.id}
-                      style={[
-                        ai.chatRow,
-                        index > 0 && {
-                          borderTopWidth: StyleSheet.hairlineWidth,
-                          borderTopColor: color.line,
-                        },
-                      ]}
-                    >
-                      <Pressable
-                        accessibilityRole="button"
-                        onPress={() => openSession(session)}
-                        style={({ pressed }) => [
-                          ai.chatRowMain,
-                          { opacity: pressed ? 0.6 : 1 },
-                        ]}
-                      >
-                        <Text
-                          numberOfLines={1}
-                          style={[
-                            ai.chatRowTitle,
-                            { color: color.ink },
-                            isActive && { fontWeight: '700' },
-                          ]}
-                        >
-                          {session.title}
-                        </Text>
-                        <Text style={[ai.caption, { color: color.muted }]}>
-                          {session.turns.length}{' '}
-                          {session.turns.length === 1 ? 'turn' : 'turns'} ·{' '}
-                          {chatDateFmt.format(new Date(session.updatedAt))}
-                        </Text>
-                      </Pressable>
-                      {isActive && (
-                        <SymbolView
-                          name="checkmark"
-                          size={13}
-                          weight="semibold"
-                          tintColor={color.ink}
-                        />
-                      )}
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`Delete ${session.title}`}
-                        onPress={() => void removeSession(session.id)}
-                        style={({ pressed }) => [
-                          ai.deleteBtn,
-                          { opacity: pressed ? 0.5 : 1 },
-                        ]}
-                      >
-                        <SymbolView
-                          name="trash"
-                          size={15}
-                          weight="medium"
-                          tintColor={color.muted}
-                        />
-                      </Pressable>
-                    </View>
-                  );
-                })}
+                {savedChats.map((session, index) => (
+                  <SwipeableChatRow
+                    key={session.id}
+                    session={session}
+                    isActive={session.id === activeSessionId}
+                    separated={index > 0}
+                    rowWidth={drawerRowWidth}
+                    onOpen={() => openSession(session)}
+                    onDelete={() => void removeSession(session.id)}
+                  />
+                ))}
               </Panel>
             )}
           </ScrollView>
@@ -1852,7 +1901,7 @@ const ai = StyleSheet.create({
   capabilityTitle: { fontSize: 15.5, fontWeight: '600' },
   capabilityBody: { fontSize: 13, lineHeight: 18 },
   capabilityChevron: { flexShrink: 0, opacity: 0.6 },
-  starterList: { borderRadius: 22, padding: 0, gap: 0 },
+  starterList: { borderRadius: 22, padding: 0, gap: 0, overflow: 'hidden' },
   mdBody: { gap: 9 },
   mdHeading: {
     fontSize: 16,
@@ -2043,21 +2092,27 @@ const ai = StyleSheet.create({
   drawerDone: { minHeight: 34, justifyContent: 'center', paddingHorizontal: 4 },
   drawerDoneText: { fontSize: 15, fontWeight: '600' },
   drawerList: { padding: 16, gap: 12 },
+  swipeWrap: { overflow: 'hidden' },
+  swipeContent: { flexDirection: 'row', alignItems: 'stretch' },
   chatRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingLeft: 15,
-    paddingRight: 8,
-    paddingVertical: 10,
+    paddingHorizontal: 15,
+    paddingVertical: 11,
     gap: 10,
-    minHeight: 56,
+    minHeight: 58,
   },
   chatRowMain: { flex: 1, minWidth: 0, gap: 2 },
   chatRowTitle: { fontSize: 15, fontWeight: '500' },
-  deleteBtn: {
-    width: 38,
-    height: 38,
+  swipeDeleteBtn: {
+    width: 84,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 3,
+  },
+  swipeDeleteLabel: {
+    color: '#FFFFFF',
+    fontSize: 11.5,
+    fontWeight: '600',
   },
 });

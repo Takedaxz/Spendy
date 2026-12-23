@@ -1,5 +1,5 @@
 import { Link, Stack, useRouter } from 'expo-router';
-import { SymbolView, type SFSymbol } from 'expo-symbols';
+import { SymbolView } from 'expo-symbols';
 import { useState, type ReactElement } from 'react';
 import {
   Platform,
@@ -15,6 +15,7 @@ import {
   walletAccounts,
   accountLabel,
 } from '../../../src/services/ledger-views';
+import { accountBadge } from '../../../src/ui/account-icon';
 import {
   LedgerStatus,
   Notice,
@@ -25,40 +26,6 @@ import {
 import { useLedger } from '../../../src/ui/use-ledger';
 
 type Tone = 'positive' | 'spend';
-
-type AccountBadgeStyle = {
-  symbol: SFSymbol;
-  lightBg: string;
-  darkBg: string;
-  tint: 'ink' | 'positive' | 'spend';
-};
-
-const accountBadges: Record<string, AccountBadgeStyle> = {
-  bank: {
-    symbol: 'building.columns',
-    lightBg: '#E8E9ED',
-    darkBg: '#2C2C2E',
-    tint: 'ink',
-  },
-  cash: {
-    symbol: 'banknote',
-    lightBg: '#E8F6F0',
-    darkBg: '#1A332A',
-    tint: 'positive',
-  },
-  'e-wallet': {
-    symbol: 'iphone',
-    lightBg: '#FDEEF4',
-    darkBg: '#3B202C',
-    tint: 'ink',
-  },
-  card: {
-    symbol: 'creditcard',
-    lightBg: '#FDECEE',
-    darkBg: '#3B1E22',
-    tint: 'spend',
-  },
-};
 
 function AccountMoney({
   minor,
@@ -93,22 +60,18 @@ function AccountIcon({
   subtype: string;
   dark: boolean;
 }): ReactElement {
-  const color = usePalette();
-  const badge = accountBadges[subtype] ?? accountBadges.bank!;
+  const badge = accountBadge(subtype, dark);
   return (
     <View
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
-      style={[
-        styles.iconBadge,
-        { backgroundColor: dark ? badge.darkBg : badge.lightBg },
-      ]}
+      style={[styles.iconBadge, { backgroundColor: badge.bg }]}
     >
       <SymbolView
         name={badge.symbol}
         size={17}
         weight="medium"
-        tintColor={color[badge.tint]}
+        tintColor={badge.tint}
       />
     </View>
   );
@@ -150,6 +113,17 @@ export default function AccountsScreen(): ReactElement {
       items: accounts.filter((account) => account.archived_at),
     },
   ];
+  let assets = 0n;
+  let liabilities = 0n;
+  for (const account of accounts) {
+    if (account.kind === 'asset') assets += BigInt(account.signedBalance);
+    else liabilities += BigInt(account.signedBalance);
+  }
+  const absDebt = liabilities < 0n ? -liabilities : 0n;
+  const totalFlow = Number(assets > 0n ? assets : 0n) + Number(absDebt);
+  const assetRatio =
+    totalFlow > 0 ? Math.max(0, Number(assets)) / totalFlow : 1;
+  const debtRatio = totalFlow > 0 ? Number(absDebt) / totalFlow : 0;
 
   return (
     <>
@@ -175,36 +149,89 @@ export default function AccountsScreen(): ReactElement {
         <LedgerStatus state={state} />
         {snapshot && (
           <Panel style={styles.summary}>
-            <View style={styles.netWorth}>
-              <Text
-                accessibilityRole="header"
-                style={[styles.caption, { color: color.heroMuted }]}
+            <View style={styles.summaryTop}>
+              <View style={styles.netWorth}>
+                <Text
+                  accessibilityRole="header"
+                  style={[styles.caption, { color: color.heroMuted }]}
+                >
+                  Net Worth
+                </Text>
+                <AccountMoney
+                  minor={snapshot.summary.netWorthMinor}
+                  hidden={hidden}
+                  large
+                />
+              </View>
+              <Link
+                href={{ pathname: '/quick-add', params: { mode: 'account' } }}
+                asChild
               >
-                Net Worth
-              </Text>
-              <AccountMoney
-                minor={snapshot.summary.netWorthMinor}
-                hidden={hidden}
-                large
-              />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Add account"
+                  style={({ pressed }) => [
+                    styles.add,
+                    { backgroundColor: color.ink, opacity: pressed ? 0.65 : 1 },
+                  ]}
+                >
+                  <Text style={[styles.addLabel, { color: color.panel }]}>
+                    + Add account
+                  </Text>
+                </Pressable>
+              </Link>
             </View>
-            <Link
-              href={{ pathname: '/quick-add', params: { mode: 'account' } }}
-              asChild
-            >
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Add account"
-                style={({ pressed }) => [
-                  styles.add,
-                  { backgroundColor: color.ink, opacity: pressed ? 0.65 : 1 },
+            <View style={styles.splitRow}>
+              <View style={styles.splitCol}>
+                <View style={styles.dotLabel}>
+                  <View
+                    style={[styles.dot, { backgroundColor: color.positive }]}
+                  />
+                  <Text style={[styles.caption, { color: color.muted }]}>
+                    Assets
+                  </Text>
+                </View>
+                <AccountMoney minor={assets} hidden={hidden} />
+              </View>
+              <View style={styles.splitCol}>
+                <View style={styles.dotLabel}>
+                  <View
+                    style={[styles.dot, { backgroundColor: color.spend }]}
+                  />
+                  <Text style={[styles.caption, { color: color.muted }]}>
+                    Liabilities
+                  </Text>
+                </View>
+                <AccountMoney minor={liabilities} hidden={hidden} />
+              </View>
+            </View>
+            {!hidden && (
+              <View
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
+                style={[
+                  styles.ratioTrack,
+                  { backgroundColor: dark ? '#24324D' : '#E2E8F0' },
                 ]}
               >
-                <Text style={[styles.addLabel, { color: color.panel }]}>
-                  + Add account
-                </Text>
-              </Pressable>
-            </Link>
+                {assetRatio > 0 && (
+                  <View
+                    style={[
+                      styles.ratioFill,
+                      { flex: assetRatio, backgroundColor: color.positive },
+                    ]}
+                  />
+                )}
+                {debtRatio > 0 && (
+                  <View
+                    style={[
+                      styles.ratioFill,
+                      { flex: debtRatio, backgroundColor: color.spend },
+                    ]}
+                  />
+                )}
+              </View>
+            )}
           </Panel>
         )}
         {snapshot && !accounts.length && (
@@ -330,12 +357,28 @@ const styles = StyleSheet.create({
   summary: {
     borderRadius: 22,
     padding: 16,
+    gap: 12,
+  },
+  summaryTop: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: 10,
   },
+  splitRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
+  splitCol: { flexBasis: 120, flexGrow: 1, minWidth: 0, gap: 4 },
+  dotLabel: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  dot: { width: 7, height: 7, borderRadius: 4 },
+  ratioTrack: {
+    flexDirection: 'row',
+    height: 8,
+    borderRadius: 4,
+    overflow: 'hidden',
+    gap: 3,
+    marginTop: 2,
+  },
+  ratioFill: { height: '100%', borderRadius: 4 },
   netWorth: { flexGrow: 1, flexShrink: 1, flexBasis: 170, gap: 3 },
   caption: { fontSize: 13, flexShrink: 1 },
   money: {

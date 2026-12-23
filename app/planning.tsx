@@ -28,6 +28,11 @@ import {
   subscriptionSummary,
   type Currency,
 } from '../src/domain/tracking';
+import { loadLiveQuotes } from '../src/services/live-quotes-store';
+import {
+  refreshMarketQuotes,
+  type FetchedQuote,
+} from '../src/services/market-quotes';
 import {
   latestWorkbookValuation,
   loadTracking,
@@ -175,9 +180,76 @@ function SubscriptionsSection({
     0n,
   );
   const ordered = [...active, ...inactive];
+  const dueCount = active.filter(
+    ({ result }) => result.days !== null && result.days <= 7,
+  ).length;
+  const overdueCount = active.filter(
+    ({ result }) => result.days !== null && result.days < 0,
+  ).length;
 
   return (
     <View style={plan.section}>
+      <Panel style={plan.monthlyCard}>
+        <View style={plan.monthlyTop}>
+          <View style={plan.monthlyLeft}>
+            <Text style={[plan.monthlyKicker, { color: color.muted }]}>
+              MONTHLY TOTAL
+            </Text>
+            <View style={plan.monthlyValueRow}>
+              <Text style={[plan.monthlyMoney, { color: color.ink }]}>
+                {money('THB', monthly)}
+              </Text>
+              <Text style={[plan.monthlyUnit, { color: color.muted }]}>
+                /mo
+              </Text>
+            </View>
+          </View>
+          <View style={plan.monthlyPills}>
+            {dueCount > 0 && (
+              <View
+                style={[
+                  plan.statusChip,
+                  {
+                    backgroundColor: overdueCount
+                      ? dark
+                        ? '#3B1D24'
+                        : '#FEECEC'
+                      : dark
+                        ? '#3A2F16'
+                        : '#FEF3D1',
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    plan.statusChipText,
+                    {
+                      color: overdueCount
+                        ? color.spend
+                        : dark
+                          ? '#FBBF24'
+                          : '#925E12',
+                    },
+                  ]}
+                >
+                  {dueCount} due soon
+                </Text>
+              </View>
+            )}
+            <View
+              style={[
+                plan.statusChip,
+                { backgroundColor: dark ? '#1E293B' : '#F1F5F9' },
+              ]}
+            >
+              <Text style={[plan.statusChipText, { color: color.muted }]}>
+                {active.length} active
+              </Text>
+            </View>
+          </View>
+        </View>
+      </Panel>
+
       <View style={plan.sectionHeader}>
         <Text
           accessibilityRole="header"
@@ -185,8 +257,8 @@ function SubscriptionsSection({
         >
           Subscriptions
         </Text>
-        <Text style={[plan.money, { color: color.muted }]}>
-          {money('THB', monthly)}/mo
+        <Text style={[plan.caption, { color: color.muted }]}>
+          {ordered.length} {ordered.length === 1 ? 'item' : 'items'}
         </Text>
       </View>
 
@@ -341,7 +413,17 @@ function SubscriptionsSection({
                       style={({ pressed }) => [
                         plan.payPill,
                         {
-                          backgroundColor: isOverdue ? color.spend : color.ink,
+                          backgroundColor: isOverdue
+                            ? color.spend
+                            : dark
+                              ? '#1A2444'
+                              : '#EDF1FD',
+                          borderColor: isOverdue
+                            ? color.spend
+                            : dark
+                              ? '#2E3E72'
+                              : '#C7D2FE',
+                          borderWidth: StyleSheet.hairlineWidth,
                           opacity: pressed || payingId === item.id ? 0.6 : 1,
                         },
                       ]}
@@ -350,12 +432,12 @@ function SubscriptionsSection({
                         name="checkmark.circle"
                         size={13}
                         weight="semibold"
-                        tintColor={isOverdue ? '#FFFFFF' : color.panel}
+                        tintColor={isOverdue ? '#FFFFFF' : color.accent}
                       />
                       <Text
                         style={[
                           plan.payLabel,
-                          { color: isOverdue ? '#FFFFFF' : color.panel },
+                          { color: isOverdue ? '#FFFFFF' : color.accent },
                         ]}
                       >
                         {payingId === item.id ? 'Recording…' : 'Mark as paid'}
@@ -375,14 +457,37 @@ function SubscriptionsSection({
 function InvestmentsSection({
   snapshot,
   dark,
+  onReload,
 }: {
   snapshot: TrackingSnapshot;
   dark: boolean;
+  onReload: () => void;
 }): ReactElement {
   const [showAll, setShowAll] = useState(false);
   const [source, setSource] = useState<'workbook' | 'trades'>();
+  const [refreshing, setRefreshing] = useState(false);
+  const [quoteStatus, setQuoteStatus] = useState('');
+  const [liveQuotes, setLiveQuotes] = useState<
+    Readonly<Record<string, FetchedQuote>>
+  >({});
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const color = usePalette();
   const router = useRouter();
+
+  useEffect(() => {
+    let active = true;
+    void loadLiveQuotes().then(
+      (cached) => {
+        if (active && Object.keys(cached).length > 0) {
+          setLiveQuotes(cached);
+        }
+      },
+      () => undefined,
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
   const quotes = new Map(
     snapshot.quotes.map((quote) => [
       `${quote.symbol}:${quote.currency}`,
@@ -414,34 +519,207 @@ function InvestmentsSection({
   const showWorkbook = Boolean(
     workbook && (source ?? 'workbook') === 'workbook',
   );
+  const totalUnrealized = showWorkbook
+    ? snapshot.workbookHoldings.reduce(
+        (sum, p) => sum + BigInt(p.thb_unrealized_minor),
+        0n,
+      )
+    : totals.unrealized;
+  const holdingsCount = showWorkbook
+    ? snapshot.workbookHoldings.length
+    : positions.filter((p) => p.holding.quantity > 0n).length;
   const headerTotal =
     showWorkbook && workbook
       ? money('THB', workbook.value)
       : totals.priced
         ? money('THB', totals.value)
         : '—';
+  const tickerTones = [
+    {
+      lightBg: '#E3F3FA',
+      darkBg: '#172E38',
+      lightInk: '#136D94',
+      darkInk: '#67C6EC',
+    },
+    {
+      lightBg: '#EDF1FD',
+      darkBg: '#1A2444',
+      lightInk: '#3B5BDB',
+      darkInk: '#8CA3FF',
+    },
+    {
+      lightBg: '#E7F8F2',
+      darkBg: '#0F2E26',
+      lightInk: '#10B981',
+      darkInk: '#34D399',
+    },
+    {
+      lightBg: '#F1E9FC',
+      darkBg: '#2C2040',
+      lightInk: '#6D3EB8',
+      darkInk: '#C4A0F8',
+    },
+    {
+      lightBg: '#FEF3D1',
+      darkBg: '#3A2F16',
+      lightInk: '#B45309',
+      darkInk: '#FBBF24',
+    },
+    {
+      lightBg: '#F1F5F9',
+      darkBg: '#1E293B',
+      lightInk: '#475569',
+      darkInk: '#CBD5E1',
+    },
+  ] as const;
+
+  async function handleRefreshQuotes(): Promise<void> {
+    if (refreshing) return;
+    const targets = [
+      ...snapshot.workbookHoldings.map((h) => ({
+        symbol: h.symbol,
+        currency: h.currency,
+      })),
+      ...positions
+        .filter((p) => p.holding.quantity > 0n)
+        .map((p) => ({
+          symbol: p.holding.symbol,
+          currency: p.holding.currency,
+        })),
+    ];
+    if (targets.length === 0) {
+      setQuoteStatus('No holdings to update.');
+      return;
+    }
+    setRefreshing(true);
+    setQuoteStatus('');
+    try {
+      const saveableKeys = new Set(
+        snapshot.trades.map(
+          (t) => `${t.symbol.trim().toUpperCase()}:${t.currency}`,
+        ),
+      );
+      const result = await refreshMarketQuotes(targets, saveableKeys);
+      setLiveQuotes((prev) => ({ ...prev, ...result.quotes }));
+      const parts: string[] = [];
+      if (result.updated > 0) {
+        parts.push(
+          `Updated ${result.updated} ${result.updated === 1 ? 'price' : 'prices'}`,
+        );
+      }
+      if (result.usdThb !== undefined) {
+        parts.push(`1 USD = ฿${result.usdThb.toFixed(2)}`);
+      }
+      if (result.failed.length > 0) {
+        parts.push(`Skipped ${result.failed.join(', ')}`);
+      }
+      setQuoteStatus(parts.join(' · ') || 'Could not update prices.');
+      if (result.updated > 0) onReload();
+    } catch {
+      setQuoteStatus('Could not reach market data. Try again.');
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   return (
     <View style={plan.section}>
-      <View style={plan.sectionHeader}>
-        <Text
-          accessibilityRole="header"
-          style={[plan.sectionTitle, { color: color.ink }]}
-        >
-          Investments
-        </Text>
-        <Text
-          style={[
-            plan.money,
-            {
-              color:
-                showWorkbook || totals.priced ? color.positive : color.muted,
-            },
-          ]}
-        >
-          {headerTotal}
-        </Text>
-      </View>
+      <Panel style={plan.monthlyCard}>
+        <View style={plan.monthlyTop}>
+          <View style={plan.monthlyLeft}>
+            <View style={plan.portfolioKickerRow}>
+              <Text style={[plan.monthlyKicker, { color: color.muted }]}>
+                PORTFOLIO VALUE
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Refresh stock prices"
+                disabled={refreshing}
+                onPress={() => void handleRefreshQuotes()}
+                style={({ pressed }) => [
+                  plan.refreshPill,
+                  {
+                    backgroundColor: dark ? '#1A2444' : '#EDF1FD',
+                    opacity: pressed || refreshing ? 0.6 : 1,
+                  },
+                ]}
+              >
+                {refreshing ? (
+                  <ActivityIndicator size="small" color={color.accent} />
+                ) : (
+                  <SymbolView
+                    name="arrow.clockwise"
+                    size={11}
+                    weight="semibold"
+                    tintColor={color.accent}
+                  />
+                )}
+                <Text style={[plan.refreshPillText, { color: color.accent }]}>
+                  {refreshing ? 'Updating…' : 'Refresh'}
+                </Text>
+              </Pressable>
+            </View>
+            <View style={plan.portfolioValueRow}>
+              <Text style={[plan.monthlyMoney, { color: color.ink }]}>
+                {headerTotal}
+              </Text>
+              {(showWorkbook || totals.priced > 0) && (
+                <View
+                  style={[
+                    plan.plPill,
+                    {
+                      backgroundColor:
+                        totalUnrealized >= 0n
+                          ? dark
+                            ? '#0F2E26'
+                            : '#E7F8F2'
+                          : dark
+                            ? '#3B1D24'
+                            : '#FEECEC',
+                    },
+                  ]}
+                >
+                  <SymbolView
+                    name={
+                      totalUnrealized >= 0n
+                        ? 'chart.line.uptrend.xyaxis'
+                        : 'chart.line.downtrend.xyaxis'
+                    }
+                    size={11}
+                    weight="semibold"
+                    tintColor={
+                      totalUnrealized >= 0n ? color.positive : color.spend
+                    }
+                  />
+                  <Text
+                    style={[
+                      plan.plPillText,
+                      {
+                        color:
+                          totalUnrealized >= 0n ? color.positive : color.spend,
+                      },
+                    ]}
+                  >
+                    {totalUnrealized > 0n ? '+' : ''}
+                    {money('THB', totalUnrealized)} unrealized
+                  </Text>
+                </View>
+              )}
+            </View>
+            <Text style={[plan.caption, { color: color.muted }]}>
+              {holdingsCount} {holdingsCount === 1 ? 'holding' : 'holdings'}
+              {showWorkbook && workbook?.date
+                ? ` · Updated ${dateLabel(workbook.date)}`
+                : ''}
+            </Text>
+            {quoteStatus ? (
+              <Text style={[plan.quoteStatusText, { color: color.muted }]}>
+                {quoteStatus}
+              </Text>
+            ) : null}
+          </View>
+        </View>
+      </Panel>
 
       {workbook && (
         <View style={plan.sourceRow}>
@@ -481,45 +759,228 @@ function InvestmentsSection({
         <Panel style={plan.list}>
           {snapshot.workbookHoldings.map((position, index) => {
             const unrealized = BigInt(position.thb_unrealized_minor);
+            const realized = BigInt(position.thb_realized_minor);
+            const tone = tickerTones[index % tickerTones.length]!;
+            const key = `${position.symbol.trim().toUpperCase()}:${position.currency}`;
+            const live = liveQuotes[key];
+            const saved = quotes.get(`${position.symbol}:${position.currency}`);
+            const isExpanded = expandedId === position.id;
+            const currencyPrefix = position.currency === 'USD' ? '$' : '฿';
+            const priceText = live
+              ? `${currencyPrefix}${live.price.toFixed(2)}`
+              : saved
+                ? `${currencyPrefix}${saved.price}`
+                : '';
+            const nativeCost = position.native_cost_minor / 100;
+            const nativeVal = position.native_value_minor / 100;
+            const returnPct =
+              nativeCost > 0
+                ? ((nativeVal - nativeCost) / nativeCost) * 100
+                : null;
             return (
               <View
                 key={position.id}
                 style={[
-                  plan.item,
                   index > 0 && {
                     borderTopWidth: StyleSheet.hairlineWidth,
                     borderTopColor: color.line,
                   },
                 ]}
               >
-                <View style={plan.itemText}>
-                  <Text style={[plan.itemTitle, { color: color.ink }]}>
-                    {position.symbol}
-                  </Text>
-                  <Text style={[plan.caption, { color: color.muted }]}>
-                    {position.name} · Updated {dateLabel(position.as_of)}
-                  </Text>
-                </View>
-                <View style={plan.rightCol}>
-                  <Text style={[plan.money, { color: color.ink }]}>
-                    {money('THB', BigInt(position.thb_value_minor))}
-                  </Text>
-                  <Text
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: isExpanded }}
+                  onPress={() => setExpandedId(isExpanded ? null : position.id)}
+                  style={({ pressed }) => [
+                    plan.item,
+                    { opacity: pressed ? 0.65 : 1 },
+                  ]}
+                >
+                  <View
+                    accessibilityElementsHidden
+                    importantForAccessibility="no-hide-descendants"
                     style={[
-                      plan.smallMoney,
+                      plan.iconBadge,
+                      { backgroundColor: dark ? tone.darkBg : tone.lightBg },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        plan.tickerBadgeText,
+                        { color: dark ? tone.darkInk : tone.lightInk },
+                      ]}
+                    >
+                      {position.symbol.slice(0, 2).toUpperCase()}
+                    </Text>
+                  </View>
+                  <View style={plan.itemText}>
+                    <View style={plan.symbolRow}>
+                      <Text style={[plan.itemTitle, { color: color.ink }]}>
+                        {position.symbol}
+                      </Text>
+                      {priceText ? (
+                        <Text
+                          style={[plan.livePriceText, { color: color.muted }]}
+                        >
+                          {priceText}
+                        </Text>
+                      ) : null}
+                      {live?.changePct !== undefined && (
+                        <Text
+                          style={[
+                            plan.dayChangeText,
+                            {
+                              color:
+                                live.changePct >= 0
+                                  ? color.positive
+                                  : color.spend,
+                            },
+                          ]}
+                        >
+                          {live.changePct >= 0 ? '+' : ''}
+                          {live.changePct.toFixed(1)}%
+                        </Text>
+                      )}
+                    </View>
+                    <Text style={[plan.caption, { color: color.muted }]}>
+                      {position.name}
+                    </Text>
+                  </View>
+                  <View style={plan.rightCol}>
+                    <Text style={[plan.money, { color: color.ink }]}>
+                      {money('THB', BigInt(position.thb_value_minor))}
+                    </Text>
+                    <Text
+                      style={[
+                        plan.smallMoney,
+                        {
+                          color:
+                            unrealized > 0n
+                              ? color.positive
+                              : unrealized < 0n
+                                ? color.spend
+                                : color.muted,
+                        },
+                      ]}
+                    >
+                      {(unrealized > 0n ? '+' : '') + money('THB', unrealized)}
+                    </Text>
+                  </View>
+                </Pressable>
+                {isExpanded && (
+                  <View
+                    style={[
+                      plan.holdingDetails,
                       {
-                        color:
-                          unrealized > 0n
-                            ? color.positive
-                            : unrealized < 0n
-                              ? color.spend
-                              : color.muted,
+                        backgroundColor: dark ? '#0F172A' : '#F8FAFC',
+                        borderTopColor: color.line,
                       },
                     ]}
                   >
-                    {(unrealized > 0n ? '+' : '') + money('THB', unrealized)}
-                  </Text>
-                </View>
+                    <View style={plan.detailGrid}>
+                      <View style={plan.detailCell}>
+                        <Text
+                          style={[plan.detailLabel, { color: color.muted }]}
+                        >
+                          Cost ({position.currency})
+                        </Text>
+                        <Text style={[plan.detailValue, { color: color.ink }]}>
+                          {currencyPrefix}
+                          {nativeCost.toFixed(2)}
+                        </Text>
+                      </View>
+                      <View style={plan.detailCell}>
+                        <Text
+                          style={[plan.detailLabel, { color: color.muted }]}
+                        >
+                          Value ({position.currency})
+                        </Text>
+                        <Text style={[plan.detailValue, { color: color.ink }]}>
+                          {currencyPrefix}
+                          {nativeVal.toFixed(2)}
+                        </Text>
+                      </View>
+                      <View style={plan.detailCell}>
+                        <Text
+                          style={[plan.detailLabel, { color: color.muted }]}
+                        >
+                          Return
+                        </Text>
+                        <Text
+                          style={[
+                            plan.detailValue,
+                            {
+                              color:
+                                returnPct === null
+                                  ? color.muted
+                                  : returnPct >= 0
+                                    ? color.positive
+                                    : color.spend,
+                            },
+                          ]}
+                        >
+                          {returnPct === null
+                            ? '—'
+                            : `${returnPct >= 0 ? '+' : ''}${returnPct.toFixed(1)}%`}
+                        </Text>
+                      </View>
+                      <View style={plan.detailCell}>
+                        <Text
+                          style={[plan.detailLabel, { color: color.muted }]}
+                        >
+                          Snapshot
+                        </Text>
+                        <Text style={[plan.detailValue, { color: color.ink }]}>
+                          {dateLabel(position.as_of)}
+                        </Text>
+                      </View>
+                    </View>
+                    {(live?.fx !== undefined || realized !== 0n) && (
+                      <Text style={[plan.detailMeta, { color: color.muted }]}>
+                        {[
+                          live?.fx !== undefined
+                            ? `1 USD = ฿${live.fx.toFixed(2)}`
+                            : '',
+                          realized !== 0n
+                            ? `Realized ${realized > 0n ? '+' : ''}${money('THB', realized)}`
+                            : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </Text>
+                    )}
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() =>
+                        router.navigate(
+                          edit('trade', {
+                            symbol: position.symbol,
+                            currency: position.currency,
+                          }),
+                        )
+                      }
+                      style={({ pressed }) => [
+                        plan.tradeActionPill,
+                        {
+                          backgroundColor: dark ? '#1A2444' : '#EDF1FD',
+                          opacity: pressed ? 0.65 : 1,
+                        },
+                      ]}
+                    >
+                      <SymbolView
+                        name="plus.circle"
+                        size={13}
+                        weight="semibold"
+                        tintColor={color.accent}
+                      />
+                      <Text
+                        style={[plan.tradeActionLabel, { color: color.accent }]}
+                      >
+                        Record {position.symbol} trade (shares & buy date)
+                      </Text>
+                    </Pressable>
+                  </View>
+                )}
               </View>
             );
           })}
@@ -830,7 +1291,11 @@ export default function PlanningScreen(): ReactElement {
               />
             )}
             {(section === 'all' || section === 'investments') && (
-              <InvestmentsSection snapshot={snapshot} dark={dark} />
+              <InvestmentsSection
+                snapshot={snapshot}
+                dark={dark}
+                onReload={() => setRetry((value) => value + 1)}
+              />
             )}
           </>
         )}
@@ -893,6 +1358,160 @@ const plan = StyleSheet.create({
     justifyContent: 'center',
   },
   payLabel: { fontSize: 12, fontWeight: '600' },
+  monthlyCard: { borderRadius: 22, padding: 16, gap: 6 },
+  monthlyTop: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  monthlyLeft: { gap: 3 },
+  monthlyKicker: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    letterSpacing: 0.5,
+  },
+  monthlyValueRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 2,
+  },
+  monthlyMoney: {
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    fontSize: 24,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+    letterSpacing: -0.6,
+  },
+  monthlyUnit: {
+    fontSize: 13.5,
+    fontWeight: '500',
+  },
+  monthlyPills: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  statusChip: {
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  statusChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  portfolioValueRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 8,
+  },
+  plPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderRadius: 12,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+  },
+  plPillText: {
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    fontSize: 11.5,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  tickerBadgeText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    letterSpacing: -0.2,
+  },
+  portfolioKickerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    width: '100%',
+  },
+  refreshPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderRadius: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    minHeight: 26,
+  },
+  refreshPillText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  quoteStatusText: {
+    fontSize: 12,
+    fontWeight: '500',
+    paddingTop: 2,
+  },
+  symbolRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexWrap: 'wrap',
+  },
+  livePriceText: {
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    fontSize: 11.5,
+    fontVariant: ['tabular-nums'],
+  },
+  dayChangeText: {
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    fontSize: 11,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  holdingDetails: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 15,
+    paddingVertical: 12,
+    gap: 10,
+  },
+  detailGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  detailCell: {
+    flexBasis: '45%',
+    flexGrow: 1,
+    gap: 2,
+  },
+  detailLabel: {
+    fontSize: 11.5,
+    fontWeight: '500',
+  },
+  detailValue: {
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    fontSize: 13.5,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  detailMeta: {
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  tradeActionPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderRadius: 14,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+  },
+  tradeActionLabel: {
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
   iconBadge: {
     width: 34,
     height: 34,
