@@ -397,10 +397,7 @@ export default function PlanningEditor(): ReactElement {
           : 'Add subscription';
 
   return (
-    <Screen
-      backgroundColor={dark ? '#141414' : color.canvas}
-      contentStyle={editorStyles.page}
-    >
+    <Screen backgroundColor={color.canvas} contentStyle={editorStyles.page}>
       <Stack.Screen
         options={{
           title,

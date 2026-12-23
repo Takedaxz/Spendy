@@ -48,6 +48,7 @@ final class GeminiAccess: NSObject, PHPickerViewControllerDelegate {
     ]
     private var pending: Task<String, Error>?
     private var pendingImages: CheckedContinuation<[[String: String]], Error>?
+    private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     private let session: URLSession
 
     private override init() {
@@ -58,10 +59,23 @@ final class GeminiAccess: NSObject, PHPickerViewControllerDelegate {
         config.httpCookieStorage = nil
         session = URLSession(configuration: config, delegate: GeminiSessionDelegate(), delegateQueue: nil)
         super.init()
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(sceneDeactivating(_:)),
-            name: UIScene.willDeactivateNotification, object: nil
-        )
+    }
+
+    private func beginBackgroundTask() {
+        endBackgroundTask()
+        backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "spendy.gemini.request") { [weak self] in
+            Task { @MainActor in
+                self?.cancel()
+                self?.endBackgroundTask()
+            }
+        }
+    }
+
+    private func endBackgroundTask() {
+        guard backgroundTaskID != .invalid else { return }
+        let taskID = backgroundTaskID
+        backgroundTaskID = .invalid
+        UIApplication.shared.endBackgroundTask(taskID)
     }
 
     private func key() throws -> String? {
@@ -158,7 +172,11 @@ final class GeminiAccess: NSObject, PHPickerViewControllerDelegate {
             try await Self.loadStream(urlRequest, session: session, onChunk: onChunk)
         }
         pending = task
-        defer { pending = nil }
+        beginBackgroundTask()
+        defer {
+            pending = nil
+            endBackgroundTask()
+        }
         return try await task.value
     }
 
@@ -242,10 +260,6 @@ final class GeminiAccess: NSObject, PHPickerViewControllerDelegate {
         return data.base64EncodedString()
     }
 
-    @objc private func sceneDeactivating(_ notification: Notification) {
-        cancel()
-    }
-
     private func validateModel(_ model: String) throws {
         guard model.range(of: #"^gemini-[a-z0-9][a-z0-9.-]{0,119}$"#, options: .regularExpression) != nil
         else { throw GeminiError.model }
@@ -271,7 +285,11 @@ final class GeminiAccess: NSObject, PHPickerViewControllerDelegate {
         }
         let task = Task { [session] in try await Self.load(request, session: session) }
         pending = task
-        defer { pending = nil }
+        beginBackgroundTask()
+        defer {
+            pending = nil
+            endBackgroundTask()
+        }
         return try await task.value
     }
 

@@ -779,10 +779,7 @@ export default function PlanningScreen(): ReactElement {
         </Stack.Toolbar.Menu>
       </Stack.Toolbar>
 
-      <Screen
-        backgroundColor={dark ? '#141414' : color.canvas}
-        contentStyle={plan.screen}
-      >
+      <Screen backgroundColor={color.canvas} contentStyle={plan.screen}>
         <View style={[plan.segmentBar, { backgroundColor: color.panel }]}>
           {tabs.map((tab) => {
             const active = tab.id === section;

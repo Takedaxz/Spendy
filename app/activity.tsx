@@ -1,5 +1,5 @@
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { SymbolView, type SFSymbol } from 'expo-symbols';
+import { SymbolView } from 'expo-symbols';
 import { useState, type ReactElement } from 'react';
 import {
   Platform,
@@ -22,6 +22,7 @@ import {
   transactionLabels,
   type LedgerEntry,
 } from '../src/services/ledger-views';
+import { activityBadge } from '../src/ui/activity-badge';
 import { LedgerStatus, Notice, usePalette } from '../src/ui/spendy';
 import { useLedger } from '../src/ui/use-ledger';
 
@@ -43,52 +44,6 @@ const shortDateFormatter = new Intl.DateTimeFormat('en-US', {
   timeZone: 'UTC',
 });
 
-type EntryBadge = {
-  symbol: SFSymbol;
-  lightBg: string;
-  darkBg: string;
-  tint: 'ink' | 'positive' | 'spend' | 'warning';
-};
-
-const entryBadges: Record<string, EntryBadge> = {
-  expense: {
-    symbol: 'bag',
-    lightBg: '#FDECEE',
-    darkBg: '#3B1E22',
-    tint: 'spend',
-  },
-  income: {
-    symbol: 'banknote',
-    lightBg: '#E8F6F0',
-    darkBg: '#1A332A',
-    tint: 'positive',
-  },
-  refund: {
-    symbol: 'arrow.uturn.backward',
-    lightBg: '#E8F6F0',
-    darkBg: '#1A332A',
-    tint: 'positive',
-  },
-  transfer: {
-    symbol: 'arrow.left.arrow.right',
-    lightBg: '#E8E9ED',
-    darkBg: '#2C2C2E',
-    tint: 'ink',
-  },
-  cardPayment: {
-    symbol: 'creditcard',
-    lightBg: '#E8E9ED',
-    darkBg: '#2C2C2E',
-    tint: 'ink',
-  },
-  adjustment: {
-    symbol: 'slider.horizontal.3',
-    lightBg: '#FEF3E2',
-    darkBg: '#3A2E1A',
-    tint: 'warning',
-  },
-};
-
 function ActivityMoney({
   minor,
   tone,
@@ -108,27 +63,27 @@ function ActivityMoney({
 
 function EntryIcon({
   kind,
+  categoryText,
+  title,
   dark,
 }: {
   kind: LedgerEntry['kind'];
+  categoryText: string;
+  title: string;
   dark: boolean;
 }): ReactElement {
-  const color = usePalette();
-  const badge = entryBadges[kind] ?? entryBadges.transfer!;
+  const badge = activityBadge(kind, categoryText, title, dark);
   return (
     <View
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
-      style={[
-        styles.iconBadge,
-        { backgroundColor: dark ? badge.darkBg : badge.lightBg },
-      ]}
+      style={[styles.iconBadge, { backgroundColor: badge.bg }]}
     >
       <SymbolView
         name={badge.symbol}
         size={16}
         weight="medium"
-        tintColor={color[badge.tint]}
+        tintColor={badge.tint}
       />
     </View>
   );
@@ -180,7 +135,7 @@ export default function ActivityScreen(): ReactElement {
   const accounts = new Map(
     snapshot?.accounts.map((account) => [account.id, account]),
   );
-  const bg = dark ? '#141414' : color.canvas;
+  const bg = color.canvas;
   const hasFilters = Boolean(query.trim() || kind || includeCorrections);
 
   return (
@@ -280,7 +235,12 @@ export default function ActivityScreen(): ReactElement {
                   { opacity: pressed ? 0.6 : 1 },
                 ]}
               >
-                <EntryIcon kind={item.kind} dark={dark} />
+                <EntryIcon
+                  kind={item.kind}
+                  categoryText={categories.join(' ')}
+                  title={item.merchant || item.note || label}
+                  dark={dark}
+                />
                 <View
                   style={[
                     styles.itemContent,

@@ -142,10 +142,7 @@ export default function ReviewScreen(): ReactElement {
         </Stack.Toolbar.Button>
       </Stack.Toolbar>
 
-      <Screen
-        backgroundColor={dark ? '#141414' : color.canvas}
-        contentStyle={review.screen}
-      >
+      <Screen backgroundColor={color.canvas} contentStyle={review.screen}>
         <Panel style={review.infoCard}>
           <View
             accessibilityElementsHidden

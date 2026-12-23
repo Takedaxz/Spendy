@@ -177,10 +177,7 @@ export default function SettingsScreen(): ReactElement {
   return (
     <>
       <Stack.Screen options={{ title: 'Settings' }} />
-      <Screen
-        backgroundColor={dark ? '#141414' : color.canvas}
-        contentStyle={settings.screen}
-      >
+      <Screen backgroundColor={color.canvas} contentStyle={settings.screen}>
         {section === 'gemini' && <GeminiSettings />}
         <AppearanceSettings />
         <PrivacySettings />

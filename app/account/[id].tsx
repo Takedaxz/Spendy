@@ -91,10 +91,7 @@ export default function AccountScreen(): ReactElement {
         </Stack.Toolbar.Button>
       </Stack.Toolbar>
 
-      <Screen
-        backgroundColor={dark ? '#141414' : color.canvas}
-        contentStyle={styles.screen}
-      >
+      <Screen backgroundColor={color.canvas} contentStyle={styles.screen}>
         <LedgerStatus state={state} />
         {snapshot && !account && (
           <Panel style={styles.card}>

@@ -1,5 +1,5 @@
 import { Stack, useFocusEffect, useRouter, type Href } from 'expo-router';
-import { SymbolView } from 'expo-symbols';
+import { SymbolView, type SFSymbol } from 'expo-symbols';
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
 import {
   Platform,
@@ -30,6 +30,7 @@ import {
   loadTracking,
   type TrackingSnapshot,
 } from '../../../src/services/tracking';
+import { activityBadge } from '../../../src/ui/activity-badge';
 import {
   Action,
   Heading,
@@ -44,6 +45,13 @@ import { useLedger } from '../../../src/ui/use-ledger';
 const compactNumber = new Intl.NumberFormat('en-US', {
   notation: 'compact',
   maximumFractionDigits: 1,
+});
+
+const todaySubtitleFmt = new Intl.DateTimeFormat('en-US', {
+  weekday: 'long',
+  month: 'short',
+  day: 'numeric',
+  timeZone: 'Asia/Bangkok',
 });
 
 let cachedTracking: TrackingSnapshot | undefined;
@@ -168,18 +176,18 @@ function SectionHeader({
 
 function Shortcut({
   title,
-  subtitle,
+  value,
   href,
-  icon,
-  tint,
-  pending = 0,
+  symbol,
+  iconBg,
+  iconTint,
 }: {
   title: string;
-  subtitle: string;
+  value: string;
   href: Href;
-  icon: string;
-  tint: string;
-  pending?: number;
+  symbol: SFSymbol;
+  iconBg: string;
+  iconTint: string;
 }): ReactElement {
   const color = usePalette();
   const router = useRouter();
@@ -187,32 +195,36 @@ function Shortcut({
     <Pressable
       accessibilityRole="link"
       onPress={() => router.navigate(href)}
-      accessibilityLabel={
-        pending ? `${title}, ${pending} pending` : `${title}, ${subtitle}`
-      }
+      accessibilityLabel={`${title}, ${value}`}
       style={({ pressed }) => [
         home.shortcut,
         { backgroundColor: color.panel, opacity: pressed ? 0.65 : 1 },
       ]}
     >
-      <View style={home.shortcutTop}>
-        <Text accessible={false} style={[home.shortcutIcon, { color: tint }]}>
-          {icon}
-        </Text>
-        {pending > 0 && (
-          <Text
-            accessible={false}
-            style={[
-              home.badge,
-              { backgroundColor: color.ink, color: color.panel },
-            ]}
-          >
-            {pending > 99 ? '99+' : pending}
-          </Text>
-        )}
+      <View
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        style={[home.shortcutBadge, { backgroundColor: iconBg }]}
+      >
+        <SymbolView
+          name={symbol}
+          size={17}
+          weight="semibold"
+          tintColor={iconTint}
+        />
       </View>
-      <Text style={[home.shortcutTitle, { color: color.ink }]}>{title}</Text>
-      <Text style={[home.caption, { color: color.muted }]}>{subtitle}</Text>
+      <View style={home.shortcutText}>
+        <Text numberOfLines={1} style={[home.caption, { color: color.muted }]}>
+          {title}
+        </Text>
+        <Text
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          style={[home.shortcutValue, { color: color.ink }]}
+        >
+          {value}
+        </Text>
+      </View>
     </Pressable>
   );
 }
@@ -224,7 +236,9 @@ function HomeItem({
   hidden,
   href,
   separated,
-  mark,
+  symbol,
+  badgeBg,
+  badgeTint,
   tone,
   showPlus,
 }: {
@@ -234,14 +248,16 @@ function HomeItem({
   hidden: boolean;
   href: Href;
   separated: boolean;
-  mark?: string;
+  symbol?: SFSymbol;
+  badgeBg?: string;
+  badgeTint?: string;
   tone?: Tone | undefined;
   showPlus?: boolean;
 }): ReactElement {
   const color = usePalette();
   const router = useRouter();
   const { fontScale } = useWindowDimensions();
-  const tint = tone ? color[tone] : color.accent;
+  const fallbackTint = tone ? color[tone] : color.accent;
   return (
     <Pressable
       accessibilityRole="link"
@@ -256,23 +272,39 @@ function HomeItem({
         { opacity: pressed ? 0.6 : 1 },
       ]}
     >
-      {mark && (
+      {symbol && (
         <View
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
-          style={[home.itemMark, { backgroundColor: tint + '22' }]}
+          style={[
+            home.itemMark,
+            { backgroundColor: badgeBg ?? fallbackTint + '22' },
+          ]}
         >
-          <Text style={{ color: tint, fontSize: 16, fontWeight: '700' }}>
-            {mark}
-          </Text>
+          <SymbolView
+            name={symbol}
+            size={16}
+            weight="medium"
+            tintColor={badgeTint ?? fallbackTint}
+          />
         </View>
       )}
       <View
         style={[home.itemContent, fontScale > 1.3 && home.itemContentStacked]}
       >
         <View style={home.itemText}>
-          <Text style={[home.itemTitle, { color: color.ink }]}>{title}</Text>
-          <Text style={[home.caption, { color: color.muted }]}>{subtitle}</Text>
+          <Text
+            numberOfLines={1}
+            style={[home.itemTitle, { color: color.ink }]}
+          >
+            {title}
+          </Text>
+          <Text
+            numberOfLines={1}
+            style={[home.caption, { color: color.muted }]}
+          >
+            {subtitle}
+          </Text>
         </View>
         <HomeMoney
           minor={minor}
@@ -409,9 +441,22 @@ export default function HomeScreen(): ReactElement {
   const workbook =
     tracking && latestWorkbookValuation(tracking.workbookHoldings);
   const stackedShortcuts = width < 370 || fontScale > 1.15;
+  const totalFlow =
+    Number(assets) + Number(-liabilities > 0n ? -liabilities : 0n);
+  const assetRatio =
+    totalFlow > 0 ? Math.max(0, Number(assets)) / totalFlow : 1;
+  const debtRatio =
+    totalFlow > 0
+      ? Math.max(0, Number(-liabilities > 0n ? -liabilities : 0n)) / totalFlow
+      : 0;
+  const netMonthMinor = totals
+    ? BigInt(totals.incomeMinor) - BigInt(totals.spendingMinor)
+    : 0n;
+  const upcomingCount = dueSoon + overdue;
 
   return (
     <>
+      <Stack.Screen options={{ title: 'Home' }} />
       <Stack.Toolbar placement="right">
         <Stack.Toolbar.Button
           icon={hidden ? 'eye.slash' : 'eye'}
@@ -429,10 +474,7 @@ export default function HomeScreen(): ReactElement {
           Settings
         </Stack.Toolbar.Button>
       </Stack.Toolbar>
-      <Screen
-        backgroundColor={dark ? '#141414' : color.canvas}
-        contentStyle={home.screen}
-      >
+      <Screen backgroundColor={color.canvas} contentStyle={home.screen}>
         <LedgerStatus state={state} />
         {snapshot && !accounts.length && (
           <Panel style={home.welcome}>
@@ -449,6 +491,9 @@ export default function HomeScreen(): ReactElement {
         )}
         {snapshot && totals && accounts.length > 0 && (
           <>
+            <Text style={[home.dateLine, { color: color.muted }]}>
+              {todaySubtitleFmt.format(now)}
+            </Text>
             <Panel style={home.card}>
               <View style={home.balance}>
                 <Text
@@ -463,13 +508,7 @@ export default function HomeScreen(): ReactElement {
                   large
                 />
               </View>
-              <View
-                style={[
-                  home.metrics,
-                  home.divider,
-                  { borderTopColor: color.line },
-                ]}
-              >
+              <View style={home.metrics}>
                 <Metric
                   label="Assets"
                   minor={assets}
@@ -485,6 +524,33 @@ export default function HomeScreen(): ReactElement {
                   tone="spend"
                 />
               </View>
+              {!hidden && (
+                <View
+                  accessibilityElementsHidden
+                  importantForAccessibility="no-hide-descendants"
+                  style={[
+                    home.ratioTrack,
+                    { backgroundColor: dark ? '#2C2C2E' : '#F2F2F7' },
+                  ]}
+                >
+                  {assetRatio > 0 && (
+                    <View
+                      style={[
+                        home.ratioFill,
+                        { flex: assetRatio, backgroundColor: color.positive },
+                      ]}
+                    />
+                  )}
+                  {debtRatio > 0 && (
+                    <View
+                      style={[
+                        home.ratioFill,
+                        { flex: debtRatio, backgroundColor: color.spend },
+                      ]}
+                    />
+                  )}
+                </View>
+              )}
             </Panel>
 
             <Panel style={home.card}>
@@ -495,9 +561,36 @@ export default function HomeScreen(): ReactElement {
                 >
                   {monthLabel(month)}
                 </Text>
-                <Text style={[home.caption, { color: color.muted }]}>
-                  Bangkok (ICT)
-                </Text>
+                {!hidden && (
+                  <View
+                    style={[
+                      home.netPill,
+                      {
+                        backgroundColor:
+                          netMonthMinor >= 0n
+                            ? dark
+                              ? '#193126'
+                              : '#E6F5EE'
+                            : dark
+                              ? '#3A1F28'
+                              : '#FDECEE',
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        home.netPillText,
+                        {
+                          color:
+                            netMonthMinor >= 0n ? color.positive : color.spend,
+                        },
+                      ]}
+                    >
+                      {netMonthMinor >= 0n ? '+' : ''}
+                      {formatSatang(netMonthMinor)} net
+                    </Text>
+                  </View>
+                )}
               </View>
               <View style={home.metrics}>
                 <Metric
@@ -542,8 +635,15 @@ export default function HomeScreen(): ReactElement {
                         ? '#3B1E22'
                         : '#FDECEE'
                       : dark
-                        ? '#3A2E1A'
-                        : '#FEF3E2',
+                        ? '#3A2F16'
+                        : '#FEF3D1',
+                    borderColor: hasOverdue
+                      ? dark
+                        ? '#6B2B33'
+                        : '#F5C2C9'
+                      : dark
+                        ? '#5A4519'
+                        : '#F4DF9B',
                     opacity: pressed ? 0.72 : 1,
                   },
                 ]}
@@ -556,7 +656,7 @@ export default function HomeScreen(): ReactElement {
                     {
                       backgroundColor: hasOverdue
                         ? color.spend + '22'
-                        : color.warning + '22',
+                        : color.warning + '28',
                     },
                   ]}
                 >
@@ -564,19 +664,32 @@ export default function HomeScreen(): ReactElement {
                     name={hasOverdue ? 'exclamationmark.circle' : 'bell.badge'}
                     size={17}
                     weight="semibold"
-                    tintColor={hasOverdue ? color.spend : color.warning}
+                    tintColor={
+                      hasOverdue ? color.spend : dark ? '#FBBF24' : '#925E12'
+                    }
                   />
                 </View>
                 <View style={home.itemText}>
                   <Text
                     style={[
                       home.alertTitle,
-                      { color: hasOverdue ? color.spend : color.warning },
+                      {
+                        color: hasOverdue
+                          ? color.spend
+                          : dark
+                            ? '#FDE68A'
+                            : '#3B2809',
+                      },
                     ]}
                   >
                     {dueHeadline}
                   </Text>
-                  <Text style={[home.caption, { color: color.muted }]}>
+                  <Text
+                    style={[
+                      home.caption,
+                      { color: dark ? color.muted : '#6B5229' },
+                    ]}
+                  >
                     {dueDetail}
                   </Text>
                 </View>
@@ -584,7 +697,9 @@ export default function HomeScreen(): ReactElement {
                   name="chevron.right"
                   size={13}
                   weight="semibold"
-                  tintColor={hasOverdue ? color.spend : color.warning}
+                  tintColor={
+                    hasOverdue ? color.spend : dark ? '#FBBF24' : '#925E12'
+                  }
                 />
               </Pressable>
             )}
@@ -596,35 +711,33 @@ export default function HomeScreen(): ReactElement {
               ]}
             >
               <Shortcut
-                title="Subscriptions"
-                subtitle={
-                  overdue
-                    ? `${overdue} overdue`
-                    : dueSoon
-                      ? `${dueSoon} due soon`
-                      : 'Renewals'
-                }
-                icon="↻"
-                tint={overdue ? color.warning : dark ? color.ink : color.accent}
-                href={{
-                  pathname: '/planning',
-                  params: { section: 'subscriptions' },
-                }}
-              />
-              <Shortcut
                 title="Investments"
-                subtitle={
+                value={
                   workbook
                     ? hidden
                       ? '฿••••••'
                       : `฿${compactNumber.format(Number(workbook.value) / 100)}`
                     : 'Holdings'
                 }
-                icon="↗"
-                tint={color.positive}
+                symbol="chart.line.uptrend.xyaxis"
+                iconBg={dark ? '#193126' : '#E6F5EE'}
+                iconTint={dark ? '#4ADE80' : '#007D55'}
                 href={{
                   pathname: '/planning',
                   params: { section: 'investments' },
+                }}
+              />
+              <Shortcut
+                title="Monthly Bills"
+                value={
+                  upcomingCount > 0 ? `${upcomingCount} upcoming` : 'All clear'
+                }
+                symbol="calendar.badge.clock"
+                iconBg={dark ? '#1F2A44' : '#E8EEFB'}
+                iconTint={dark ? '#8FB0F0' : '#3D598E'}
+                href={{
+                  pathname: '/planning',
+                  params: { section: 'subscriptions' },
                 }}
               />
             </View>
@@ -662,6 +775,12 @@ export default function HomeScreen(): ReactElement {
                     ]
                       .filter(Boolean)
                       .join(' · ');
+                    const badge = activityBadge(
+                      entry.kind,
+                      categories.map(({ name }) => name).join(' '),
+                      entry.merchant || entry.note || '',
+                      dark,
+                    );
                     return (
                       <HomeItem
                         key={entry.id}
@@ -676,7 +795,9 @@ export default function HomeScreen(): ReactElement {
                           pathname: '/transaction/[id]',
                           params: { id: entry.id },
                         }}
-                        mark={outgoing ? '↗' : incoming ? '↙' : '↔'}
+                        symbol={badge.symbol}
+                        badgeBg={badge.bg}
+                        badgeTint={badge.tint}
                         tone={
                           outgoing ? 'spend' : incoming ? 'positive' : undefined
                         }
@@ -736,7 +857,13 @@ export default function HomeScreen(): ReactElement {
 }
 
 const home = StyleSheet.create({
-  screen: { gap: 15, paddingTop: 12 },
+  dateLine: {
+    fontSize: 13.5,
+    fontWeight: '500',
+    paddingHorizontal: 4,
+    marginBottom: -6,
+  },
+  screen: { gap: 15, paddingTop: 6 },
   card: { borderRadius: 22, padding: 16, gap: 12 },
   balance: { gap: 3 },
   money: {
@@ -746,42 +873,61 @@ const home = StyleSheet.create({
     fontVariant: ['tabular-nums'],
     flexShrink: 0,
   },
-  largeMoney: { fontSize: 34, letterSpacing: -1.6 },
+  largeMoney: { fontSize: 36, fontWeight: '700', letterSpacing: -1.4 },
   caption: { fontSize: 13, flexShrink: 1 },
-  divider: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 11 },
   metrics: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   metric: { flexBasis: 120, flexGrow: 1, minWidth: 0, gap: 5 },
   metricLabel: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   dot: { width: 7, height: 7, borderRadius: 4 },
-  track: { height: 6, borderRadius: 4 },
-  shortcuts: { flexDirection: 'row', gap: 8 },
+  track: { height: 7, borderRadius: 4 },
+  ratioTrack: {
+    flexDirection: 'row',
+    height: 8,
+    borderRadius: 4,
+    overflow: 'hidden',
+    gap: 3,
+    marginTop: 2,
+  },
+  ratioFill: { height: '100%', borderRadius: 4 },
+  netPill: {
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  netPillText: {
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    fontSize: 12,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  shortcuts: { flexDirection: 'row', gap: 10 },
   shortcutsStacked: { flexDirection: 'column' },
   shortcut: {
     flex: 1,
-    minHeight: 80,
-    paddingHorizontal: 11,
-    paddingVertical: 10,
-    borderRadius: 20,
-    borderCurve: 'continuous',
-    gap: 3,
-  },
-  shortcutTop: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 2,
+    gap: 11,
+    minHeight: 72,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 20,
+    borderCurve: 'continuous',
   },
-  shortcutIcon: { fontSize: 18, fontWeight: '700' },
-  badge: {
-    overflow: 'hidden',
-    borderRadius: 12,
-    paddingHorizontal: 5,
-    minWidth: 18,
-    textAlign: 'center',
-    fontSize: 12,
-    fontWeight: '600',
+  shortcutBadge: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
   },
-  shortcutTitle: { fontSize: 12, fontWeight: '500' },
+  shortcutText: { flex: 1, minWidth: 0, gap: 2 },
+  shortcutValue: {
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    fontSize: 14.5,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
   sectionHeader: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -826,8 +972,9 @@ const home = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    borderRadius: 22,
+    borderRadius: 20,
     borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 14,
     paddingVertical: 12,
   },

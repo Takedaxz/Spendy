@@ -245,10 +245,7 @@ export default function TransactionScreen(): ReactElement {
           title: entry ? transactionLabels[entry.kind] : 'Transaction',
         }}
       />
-      <Screen
-        backgroundColor={dark ? '#141414' : color.canvas}
-        contentStyle={styles.screen}
-      >
+      <Screen backgroundColor={color.canvas} contentStyle={styles.screen}>
         <LedgerStatus state={state} />
         {snapshot && !entry && (
           <Panel style={styles.card}>

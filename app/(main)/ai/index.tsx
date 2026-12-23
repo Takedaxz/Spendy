@@ -92,27 +92,68 @@ function trimConversation(contents: GeminiContent[]): GeminiContent[] {
   return contents.slice(cut);
 }
 
+const capabilities: readonly {
+  title: string;
+  description: string;
+  prompt: string;
+  symbol: SFSymbol;
+  lightBg: string;
+  darkBg: string;
+  lightTint: string;
+  darkTint: string;
+}[] = [
+  {
+    title: 'Track & Overview',
+    description:
+      'Account balances, monthly summary, daily spend, subscriptions & investments',
+    prompt:
+      'Give me an overview of my account balances, monthly summary, active subscriptions, and investments.',
+    symbol: 'wallet.bifold',
+    lightBg: '#EDF1FD',
+    darkBg: '#1A2444',
+    lightTint: '#3B5BDB',
+    darkTint: '#8CA3FF',
+  },
+  {
+    title: 'Search Transactions',
+    description: 'Find any past expense, merchant, or category instantly',
+    prompt: 'Show my recent transactions and largest expenses this month.',
+    symbol: 'magnifyingglass',
+    lightBg: '#F3E8FF',
+    darkBg: '#2B1F3A',
+    lightTint: '#7C3AED',
+    darkTint: '#C084FC',
+  },
+  {
+    title: 'Record & Manage',
+    description: 'Log expenses, income, transfers, trades, quotes & accounts',
+    prompt:
+      'What can you record or manage for me? List quick examples I can send.',
+    symbol: 'plus.circle',
+    lightBg: '#E7F8F2',
+    darkBg: '#0F2E26',
+    lightTint: '#10B981',
+    darkTint: '#34D399',
+  },
+];
+
 const suggestions: readonly {
   label: string;
-  subtitle: string;
   prompt: string;
   symbol: SFSymbol;
 }[] = [
   {
     label: 'Where did I spend most?',
-    subtitle: 'Top category breakdown',
     prompt: 'Where did I spend the most this month?',
     symbol: 'chart.bar',
   },
   {
     label: 'Upcoming subscriptions',
-    subtitle: 'Renewals & monthly cost',
     prompt: 'Show my active subscriptions and total monthly cost.',
-    symbol: 'arrow.triangle.2.circlepath',
+    symbol: 'calendar',
   },
   {
     label: 'เดือนนี้ใช้เงินเท่าไร?',
-    subtitle: 'สรุปยอดใช้จ่ายเทียบเดือนก่อน',
     prompt: 'เดือนนี้ใช้เงินเท่าไร เทียบกับเดือนก่อนอย่างไร?',
     symbol: 'bubble.left',
   },
@@ -183,12 +224,14 @@ function MarkdownAnswer({
   muted,
   codeBg,
   lineColor,
+  tableBg,
 }: {
   text: string;
   ink: string;
   muted: string;
   codeBg: string;
   lineColor: string;
+  tableBg?: string;
 }): ReactElement {
   const lines = text.split(/\r?\n/);
   const nodes: ReactElement[] = [];
@@ -215,7 +258,14 @@ function MarkdownAnswer({
         cursor += 1;
       }
       nodes.push(
-        <View key={`t-${i}`} style={[ai.table, { borderColor: lineColor }]}>
+        <View
+          key={`t-${i}`}
+          style={[
+            ai.table,
+            { borderColor: lineColor },
+            tableBg ? { backgroundColor: tableBg } : undefined,
+          ]}
+        >
           <View
             style={[
               ai.tableRow,
@@ -402,6 +452,19 @@ export default function AIScreen(): ReactElement {
     }
   }, []);
 
+  useEffect(() => {
+    return () => {
+      chunkSub.current?.remove();
+      chunkSub.current = null;
+      if (operation.current) {
+        operation.current.abort();
+        void phaseZeroNative()
+          .cancelGeminiRequest()
+          .catch(() => undefined);
+      }
+    };
+  }, []);
+
   useFocusEffect(
     useCallback(() => {
       let focused = true;
@@ -420,11 +483,6 @@ export default function AIScreen(): ReactElement {
       void refreshChats();
       return () => {
         focused = false;
-        chunkSub.current?.remove();
-        chunkSub.current = null;
-        operation.current?.abort();
-        if (operation.current)
-          void module.cancelGeminiRequest().catch(() => undefined);
       };
     }, [refreshChats]),
   );
@@ -444,10 +502,14 @@ export default function AIScreen(): ReactElement {
       await work(controller.signal);
     } catch (error) {
       if (!controller.signal.aborted) {
-        setStatus(
+        const message =
           error instanceof Error
             ? error.message
-            : 'Gemini could not complete the request.',
+            : 'Gemini could not complete the request.';
+        setStatus(
+          /CancellationError/i.test(message)
+            ? 'Request was interrupted. Try sending again.'
+            : message,
         );
       }
     } finally {
@@ -843,10 +905,46 @@ export default function AIScreen(): ReactElement {
     ledgerSnapshot,
   );
 
-  const bg = dark ? '#141414' : color.canvas;
+  const bg = color.canvas;
 
   return (
     <>
+      <Stack.Screen
+        options={{
+          title: 'Spendy AI',
+          headerTitle: () => (
+            <View style={ai.headerTitleWrap}>
+              <Text style={[ai.headerTitleText, { color: color.ink }]}>
+                Spendy AI
+              </Text>
+              {configured && configuration?.model ? (
+                <View
+                  style={[
+                    ai.modelPill,
+                    { backgroundColor: dark ? '#1A2444' : '#EDF1FD' },
+                  ]}
+                >
+                  <SymbolView
+                    name="sparkles"
+                    size={9}
+                    weight="semibold"
+                    tintColor={dark ? '#8CA3FF' : '#3B5BDB'}
+                  />
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      ai.modelPillText,
+                      { color: dark ? '#8CA3FF' : '#3B5BDB' },
+                    ]}
+                  >
+                    {configuration.model}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+          ),
+        }}
+      />
       <Stack.Toolbar placement="left">
         <Stack.Toolbar.Button
           icon="line.3.horizontal"
@@ -889,7 +987,7 @@ export default function AIScreen(): ReactElement {
           <ScrollView
             ref={scrollRef}
             style={ai.root}
-            contentInsetAdjustmentBehavior="never"
+            contentInsetAdjustmentBehavior="automatic"
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="interactive"
             contentContainerStyle={ai.scrollContent}
@@ -927,76 +1025,84 @@ export default function AIScreen(): ReactElement {
 
             {configured && turns.length === 0 && !busy && ledgerSnapshot && (
               <View style={ai.emptyState}>
-                <Panel style={ai.heroCard}>
+                <View style={ai.welcomeHero}>
                   <View
+                    accessibilityElementsHidden
+                    importantForAccessibility="no-hide-descendants"
                     style={[
-                      ai.heroIcon,
-                      { backgroundColor: dark ? '#2C2C2E' : '#F2F2F7' },
+                      ai.welcomeBadge,
+                      { backgroundColor: dark ? '#1A2444' : '#EDF1FD' },
                     ]}
                   >
                     <SymbolView
                       name="sparkles"
-                      size={20}
+                      size={24}
                       weight="semibold"
-                      tintColor={color.ink}
+                      tintColor={dark ? '#8CA3FF' : '#3B5BDB'}
                     />
                   </View>
-                  <Text style={[ai.heroTitle, { color: color.ink }]}>
-                    Spending Assistant
+                  <Text style={[ai.welcomeTitle, { color: color.ink }]}>
+                    How can I help?
                   </Text>
-                  <Text style={[ai.heroBody, { color: color.muted }]}>
-                    Ask in Thai or English about your monthly totals and
-                    category trends.
+                  <Text style={[ai.welcomeSubtitle, { color: color.muted }]}>
+                    Ask in Thai or English — private on your iPhone
                   </Text>
-                </Panel>
+                </View>
 
-                <Panel style={ai.starterList}>
-                  {suggestions.map((item, index) => (
+                <View style={ai.capabilityList}>
+                  {capabilities.map((item) => (
                     <Pressable
-                      key={item.label}
+                      key={item.title}
                       accessibilityRole="button"
                       onPress={() => ask(item.prompt)}
                       style={({ pressed }) => [
-                        ai.starterRow,
-                        index > 0 && {
-                          borderTopWidth: StyleSheet.hairlineWidth,
-                          borderTopColor: color.line,
+                        ai.capabilityCard,
+                        {
+                          backgroundColor: color.panel,
+                          borderColor: color.line,
+                          opacity: pressed ? 0.7 : 1,
                         },
-                        { opacity: pressed ? 0.6 : 1 },
                       ]}
                     >
                       <View
                         accessibilityElementsHidden
                         importantForAccessibility="no-hide-descendants"
                         style={[
-                          ai.starterIcon,
-                          { backgroundColor: dark ? '#2C2C2E' : '#F2F2F7' },
+                          ai.capabilityIcon,
+                          {
+                            backgroundColor: dark ? item.darkBg : item.lightBg,
+                          },
                         ]}
                       >
                         <SymbolView
                           name={item.symbol}
-                          size={15}
+                          size={20}
                           weight="medium"
-                          tintColor={color.ink}
+                          tintColor={dark ? item.darkTint : item.lightTint}
                         />
                       </View>
-                      <View style={ai.starterText}>
-                        <Text style={[ai.starterTitle, { color: color.ink }]}>
-                          {item.label}
+                      <View style={ai.capabilityText}>
+                        <Text
+                          style={[ai.capabilityTitle, { color: color.ink }]}
+                        >
+                          {item.title}
                         </Text>
-                        <Text style={[ai.caption, { color: color.muted }]}>
-                          {item.subtitle}
+                        <Text
+                          style={[ai.capabilityBody, { color: color.muted }]}
+                        >
+                          {item.description}
                         </Text>
                       </View>
                       <SymbolView
-                        name="arrow.up.right"
-                        size={13}
+                        name="chevron.right"
+                        size={12}
                         weight="semibold"
                         tintColor={color.muted}
+                        style={ai.capabilityChevron}
                       />
                     </Pressable>
                   ))}
-                </Panel>
+                </View>
               </View>
             )}
 
@@ -1006,9 +1112,7 @@ export default function AIScreen(): ReactElement {
                 const isStreamingTurn = isLatest && liveRequest;
                 return (
                   <View key={turn.id} style={ai.thread}>
-                    <View
-                      style={[ai.userBubble, { backgroundColor: color.ink }]}
-                    >
+                    <View style={ai.userTurn}>
                       {turn.images && turn.images.length > 0 && (
                         <View style={ai.bubbleImages}>
                           {turn.images.map((img, idx) => (
@@ -1017,23 +1121,33 @@ export default function AIScreen(): ReactElement {
                               source={{
                                 uri: `data:${img.mimeType};base64,${img.data}`,
                               }}
-                              style={
+                              style={[
                                 turn.images!.length === 1
                                   ? ai.bubbleImage
-                                  : ai.bubbleImageSmall
-                              }
+                                  : turn.images!.length <= 3
+                                    ? ai.bubbleImageRow
+                                    : ai.bubbleImageSmall,
+                                { borderColor: color.line },
+                              ]}
                               resizeMode="cover"
                             />
                           ))}
                         </View>
                       )}
                       {turn.userText ? (
-                        <Text
-                          selectable
-                          style={[ai.userBubbleText, { color: color.panel }]}
+                        <View
+                          style={[
+                            ai.userBubble,
+                            { backgroundColor: color.ink },
+                          ]}
                         >
-                          {turn.userText}
-                        </Text>
+                          <Text
+                            selectable
+                            style={[ai.userBubbleText, { color: color.panel }]}
+                          >
+                            {turn.userText}
+                          </Text>
+                        </View>
                       ) : null}
                     </View>
 
@@ -1051,10 +1165,7 @@ export default function AIScreen(): ReactElement {
                         }
                         style={({ pressed }) => [
                           ai.thoughtCard,
-                          {
-                            backgroundColor: color.panel,
-                            opacity: pressed ? 0.72 : 1,
-                          },
+                          { opacity: pressed ? 0.65 : 1 },
                         ]}
                       >
                         <View style={ai.thoughtHeader}>
@@ -1066,7 +1177,7 @@ export default function AIScreen(): ReactElement {
                           ) : (
                             <SymbolView
                               name="brain"
-                              size={14}
+                              size={13}
                               weight="medium"
                               tintColor={color.muted}
                             />
@@ -1085,20 +1196,22 @@ export default function AIScreen(): ReactElement {
                               name={
                                 turn.thoughtOpen ? 'chevron.up' : 'chevron.down'
                               }
-                              size={12}
+                              size={11}
                               weight="semibold"
                               tintColor={color.muted}
                             />
                           ) : null}
                         </View>
                         {turn.thoughtOpen && turn.thoughtText ? (
-                          <MarkdownAnswer
-                            text={turn.thoughtText}
-                            ink={color.muted}
-                            muted={color.muted}
-                            codeBg={dark ? '#2C2C2E' : '#F2F2F7'}
-                            lineColor={color.line}
-                          />
+                          <View style={ai.thoughtBody}>
+                            <MarkdownAnswer
+                              text={turn.thoughtText}
+                              ink={color.muted}
+                              muted={color.muted}
+                              codeBg={dark ? '#2C2C2E' : '#E5E7EB'}
+                              lineColor={color.line}
+                            />
+                          </View>
                         ) : null}
                       </Pressable>
                     )}
@@ -1125,29 +1238,16 @@ export default function AIScreen(): ReactElement {
 
                     {turn.answerText ? (
                       <View style={ai.answerBlock}>
-                        <View style={ai.answerHeader}>
-                          <SymbolView
-                            name="sparkles"
-                            size={15}
-                            weight="semibold"
-                            tintColor={color.ink}
-                          />
-                          <Text style={[ai.caption, { color: color.muted }]}>
-                            Gemini
-                            {configuration?.model
-                              ? ` · ${configuration.model}`
-                              : ''}
-                          </Text>
-                        </View>
                         <MarkdownAnswer
                           text={turn.answerText}
                           ink={color.ink}
                           muted={color.muted}
-                          codeBg={dark ? '#2C2C2E' : '#E8E9ED'}
+                          codeBg={dark ? '#242426' : '#E5E7EB'}
                           lineColor={color.line}
+                          tableBg={color.panel}
                         />
                         {turn.totalTokens !== undefined && (
-                          <Text style={[ai.smallMoney, { color: color.muted }]}>
+                          <Text style={[ai.tokenMeta, { color: color.muted }]}>
                             {turn.totalTokens.toLocaleString()} tokens
                           </Text>
                         )}
@@ -1294,7 +1394,7 @@ export default function AIScreen(): ReactElement {
                 { backgroundColor: bg, borderTopColor: color.line },
               ]}
             >
-              {turns.length > 0 && !liveRequest && (
+              {!liveRequest && (
                 <ScrollView
                   horizontal
                   showsHorizontalScrollIndicator={false}
@@ -1311,10 +1411,17 @@ export default function AIScreen(): ReactElement {
                         ai.chip,
                         {
                           backgroundColor: color.panel,
+                          borderColor: color.line,
                           opacity: pressed || busy ? 0.6 : 1,
                         },
                       ]}
                     >
+                      <SymbolView
+                        name={item.symbol}
+                        size={13}
+                        weight="medium"
+                        tintColor={color.ink}
+                      />
                       <Text style={[ai.chipLabel, { color: color.ink }]}>
                         {item.label}
                       </Text>
@@ -1602,11 +1709,6 @@ const ai = StyleSheet.create({
   card: { borderRadius: 22, padding: 16, gap: 10 },
   cardTitle: { fontSize: 16, fontWeight: '600' },
   caption: { fontSize: 13, flexShrink: 1 },
-  smallMoney: {
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
-    fontSize: 12,
-    fontVariant: ['tabular-nums'],
-  },
   setupPill: {
     alignSelf: 'flex-start',
     minHeight: 40,
@@ -1616,25 +1718,42 @@ const ai = StyleSheet.create({
   },
   setupPillLabel: { fontSize: 13, fontWeight: '600' },
   thread: { gap: 12 },
+  userTurn: {
+    alignSelf: 'flex-end',
+    alignItems: 'flex-end',
+    maxWidth: '88%',
+    gap: 6,
+  },
   userBubble: {
     alignSelf: 'flex-end',
-    maxWidth: '84%',
     borderRadius: 20,
     borderCurve: 'continuous',
     paddingHorizontal: 15,
-    paddingVertical: 11,
-    gap: 8,
+    paddingVertical: 10,
   },
-  bubbleImages: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  bubbleImages: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'flex-end',
+    gap: 6,
+  },
   bubbleImage: {
-    width: 190,
-    height: 190,
-    borderRadius: 12,
+    width: 180,
+    height: 180,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  bubbleImageRow: {
+    width: 88,
+    height: 112,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   bubbleImageSmall: {
-    width: 96,
+    width: 76,
     height: 96,
-    borderRadius: 10,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   previewRow: { gap: 10, paddingTop: 6, paddingRight: 6 },
   previewWrap: {
@@ -1662,49 +1781,92 @@ const ai = StyleSheet.create({
     justifyContent: 'center',
   },
   userBubbleText: { fontSize: 15, lineHeight: 21 },
-  emptyState: { gap: 14 },
-  heroCard: {
-    borderRadius: 22,
-    padding: 20,
-    alignItems: 'center',
-    gap: 8,
-  },
-  heroIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
+  headerTitleWrap: {
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 2,
   },
-  heroTitle: { fontSize: 19, fontWeight: '600' },
-  heroBody: { fontSize: 14, lineHeight: 20, textAlign: 'center' },
-  starterList: { borderRadius: 22, padding: 0, gap: 0 },
-  starterRow: {
+  headerTitleText: {
+    fontSize: 17,
+    fontWeight: '700',
+    letterSpacing: -0.2,
+  },
+  modelPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 15,
-    paddingVertical: 12,
-    minHeight: 58,
-  },
-  starterIcon: {
-    width: 32,
-    height: 32,
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
     borderRadius: 10,
+    maxWidth: 190,
+  },
+  modelPillText: {
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  emptyState: { gap: 22, paddingTop: 22 },
+  welcomeHero: {
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+  },
+  welcomeBadge: {
+    width: 52,
+    height: 52,
+    borderRadius: 16,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
+    marginBottom: 4,
   },
-  starterText: { flex: 1, minWidth: 0, gap: 2 },
-  starterTitle: { fontSize: 15, fontWeight: '500' },
-  mdBody: { gap: 7 },
-  mdHeading: { fontSize: 15, fontWeight: '700', marginTop: 4 },
-  mdH1: { fontSize: 18 },
-  mdH2: { fontSize: 16 },
-  mdListRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
-  mdBullet: { fontSize: 15, lineHeight: 23, width: 12 },
-  mdNumber: {
+  welcomeTitle: {
+    fontSize: 24,
+    fontWeight: '700',
+    letterSpacing: -0.5,
+    textAlign: 'center',
+  },
+  welcomeSubtitle: {
     fontSize: 14,
-    lineHeight: 23,
+    lineHeight: 20,
+    textAlign: 'center',
+  },
+  capabilityList: { gap: 12 },
+  capabilityCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    borderRadius: 20,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 15,
+  },
+  capabilityIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  capabilityText: { flex: 1, minWidth: 0, gap: 3 },
+  capabilityTitle: { fontSize: 15.5, fontWeight: '600' },
+  capabilityBody: { fontSize: 13, lineHeight: 18 },
+  capabilityChevron: { flexShrink: 0, opacity: 0.6 },
+  starterList: { borderRadius: 22, padding: 0, gap: 0 },
+  mdBody: { gap: 9 },
+  mdHeading: {
+    fontSize: 16,
+    fontWeight: '700',
+    letterSpacing: -0.2,
+    marginTop: 6,
+  },
+  mdH1: { fontSize: 19, letterSpacing: -0.35 },
+  mdH2: { fontSize: 17, letterSpacing: -0.25 },
+  mdListRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  mdBullet: { fontSize: 15.5, lineHeight: 24, width: 12 },
+  mdNumber: {
+    fontSize: 14.5,
+    lineHeight: 24,
     fontVariant: ['tabular-nums'],
     minWidth: 18,
   },
@@ -1712,54 +1874,66 @@ const ai = StyleSheet.create({
   mdRule: {
     height: StyleSheet.hairlineWidth,
     width: '100%',
-    marginVertical: 4,
+    marginVertical: 6,
   },
   answerBlock: {
     paddingHorizontal: 2,
-    paddingVertical: 4,
+    paddingTop: 2,
+    paddingBottom: 6,
     gap: 10,
+  },
+  tokenMeta: {
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    fontSize: 11,
+    fontVariant: ['tabular-nums'],
+    opacity: 0.75,
+    paddingTop: 2,
   },
   inlineCode: {
     fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
     fontSize: 13,
   },
   table: {
-    borderRadius: 12,
+    borderRadius: 14,
+    borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
-    marginVertical: 2,
+    marginVertical: 4,
   },
   tableRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
     gap: 8,
   },
   tableHeader: {
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   tableCell: {
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: 13.5,
+    lineHeight: 19,
     fontVariant: ['tabular-nums'],
   },
   tableHeaderText: {
     fontWeight: '600',
   },
   thoughtCard: {
-    borderRadius: 18,
-    borderCurve: 'continuous',
-    paddingHorizontal: 14,
-    paddingVertical: 11,
+    backgroundColor: 'transparent',
+    paddingHorizontal: 2,
+    paddingVertical: 4,
     gap: 8,
+  },
+  thoughtBody: {
+    paddingLeft: 21,
+    opacity: 0.9,
   },
   thoughtHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 7,
   },
-  thoughtTitle: { flex: 1, fontSize: 13, fontWeight: '600' },
+  thoughtTitle: { fontSize: 13, fontWeight: '600' },
   toolsUsedRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   toolChip: {
     borderRadius: 10,
@@ -1770,7 +1944,6 @@ const ai = StyleSheet.create({
     fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
     fontSize: 11,
   },
-  answerHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   actionCard: { borderRadius: 22, padding: 15, gap: 10 },
   actionHeader: {
     flexDirection: 'row',
@@ -1798,7 +1971,7 @@ const ai = StyleSheet.create({
     justifyContent: 'center',
   },
   actionPillText: { fontSize: 13, fontWeight: '600' },
-  answerText: { fontSize: 15, lineHeight: 23 },
+  answerText: { fontSize: 15.5, lineHeight: 24 },
   status: { fontSize: 13, paddingHorizontal: 4 },
   composerArea: {
     gap: 8,
@@ -1809,10 +1982,14 @@ const ai = StyleSheet.create({
   },
   chips: { gap: 8 },
   chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
     borderRadius: 20,
     borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
     minHeight: 36,
-    paddingHorizontal: 14,
+    paddingHorizontal: 13,
     justifyContent: 'center',
   },
   chipLabel: { fontSize: 13, fontWeight: '500' },
