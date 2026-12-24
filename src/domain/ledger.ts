@@ -133,14 +133,12 @@ function buildPostings(
       ];
     case 'expense': {
       requireAccount(index, command.accountId, 'asset', 'liability');
-      const allowZero =
-        command.amountMinor === 0 && command.splits.length === 1;
-      if (!allowZero) requirePositive(command.amountMinor);
+      requirePositive(command.amountMinor);
       let splitTotal = 0n;
       const allocations = command.splits.map(
         ({ accountId, amountMinor }): Posting => {
           requireAccount(index, accountId, 'expense');
-          if (!allowZero) requirePositive(amountMinor);
+          requirePositive(amountMinor);
           splitTotal += BigInt(amountMinor);
           return { accountId, signedMinor: amountMinor };
         },

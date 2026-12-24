@@ -13,9 +13,11 @@ import {
 import { formatSatang } from '../../../src/domain/money';
 import { bangkokDate } from '../../../src/domain/reporting-date';
 import {
+  nextRenewal,
   reviewedExpenses,
   subscriptionSummary,
 } from '../../../src/domain/tracking';
+import { loadZeroConfirmations } from '../../../src/services/zero-sub-confirmations';
 import {
   accountLabel,
   filterActivity,
@@ -328,12 +330,21 @@ export default function HomeScreen(): ReactElement {
   const [tracking, setTracking] = useState<TrackingSnapshot | undefined>(
     cachedTracking,
   );
+  const [zeroConfirmations, setZeroConfirmations] = useState<
+    Record<string, readonly string[]>
+  >({});
   useEffect(() => {
     let active = true;
     void loadTracking().then(
       (data) => {
         cachedTracking = data;
         if (active) setTracking(data);
+      },
+      () => undefined,
+    );
+    void loadZeroConfirmations().then(
+      (data) => {
+        if (active) setZeroConfirmations(data);
       },
       () => undefined,
     );
@@ -348,6 +359,12 @@ export default function HomeScreen(): ReactElement {
         (data) => {
           cachedTracking = data;
           if (focused) setTracking(data);
+        },
+        () => undefined,
+      );
+      void loadZeroConfirmations().then(
+        (data) => {
+          if (focused) setZeroConfirmations(data);
         },
         () => undefined,
       );
@@ -406,7 +423,20 @@ export default function HomeScreen(): ReactElement {
     const today = bangkokDate(now);
     for (const item of tracking.subscriptions) {
       if (item.status !== 'active') continue;
-      const { days, next } = subscriptionSummary(item, expenses, today);
+      const base = subscriptionSummary(item, expenses, today);
+      let { days, next } = base;
+      const confirmedDates = zeroConfirmations[item.id];
+      if (confirmedDates && confirmedDates.length > 0 && next) {
+        const latest = [...confirmedDates].sort().at(-1)!;
+        if (latest >= next) {
+          next = nextRenewal(latest, item.cycle);
+          days = Math.round(
+            (new Date(`${next}T00:00:00Z`).getTime() -
+              new Date(`${today}T00:00:00Z`).getTime()) /
+              86_400_000,
+          );
+        }
+      }
       if (days === null) continue;
       if (days < 0) {
         overdue++;

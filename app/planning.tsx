@@ -23,11 +23,16 @@ import {
   holdingsFromTrades,
   holdingValue,
   nativeHoldingValue,
+  nextRenewal,
   quantityLabel,
   reviewedExpenses,
   subscriptionSummary,
   type Currency,
 } from '../src/domain/tracking';
+import {
+  loadZeroConfirmations,
+  recordZeroConfirmation,
+} from '../src/services/zero-sub-confirmations';
 import { loadLiveQuotes } from '../src/services/live-quotes-store';
 import {
   refreshMarketQuotes,
@@ -93,23 +98,75 @@ function SubscriptionsSection({
   const color = usePalette();
   const router = useRouter();
   const [payingId, setPayingId] = useState<string>();
+  const [zeroConfirmations, setZeroConfirmations] = useState<
+    Record<string, readonly string[]>
+  >({});
   const today = bangkokDate(new Date());
   const expenses = reviewedExpenses(snapshot.ledger);
   const accountsById = new Map(
     snapshot.ledger.accounts.map((account) => [account.id, account]),
   );
 
+  useEffect(() => {
+    let active = true;
+    void loadZeroConfirmations().then(
+      (data) => {
+        if (active) setZeroConfirmations(data);
+      },
+      () => undefined,
+    );
+    return () => {
+      active = false;
+    };
+  }, [snapshot]);
+
   function markPaid(
     item: TrackingSnapshot['subscriptions'][number],
     monthlyMinor: number,
+    nextDue: string,
   ): void {
     const decimal =
       item.currency === 'THB' ? item.amount : (monthlyMinor / 100).toFixed(2);
+    const numericAmount = Number(decimal);
     const merchant = item.keyword.trim() || item.name;
     const account = item.account_id ? accountsById.get(item.account_id) : null;
     const category = item.category_id
       ? accountsById.get(item.category_id)
       : null;
+
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+      Alert.alert(
+        'Mark subscription as paid?',
+        `${item.name} · ฿0.00\nAdvances next renewal to ${nextRenewal(nextDue || today, item.cycle)} without changing account balances.`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Confirm paid',
+            onPress: () => {
+              setPayingId(item.id);
+              void (async () => {
+                try {
+                  await recordZeroConfirmation(
+                    item.id,
+                    nextDue || today,
+                    today,
+                  );
+                  onReload();
+                } catch (error) {
+                  Alert.alert(
+                    'Could not record confirmation',
+                    error instanceof Error ? error.message : 'Try again.',
+                  );
+                } finally {
+                  setPayingId(undefined);
+                }
+              })();
+            },
+          },
+        ],
+      );
+      return;
+    }
 
     if (!account || !category || account.archived_at || category.archived_at) {
       router.navigate({
@@ -167,10 +224,23 @@ function SubscriptionsSection({
       ],
     );
   }
-  const records = snapshot.subscriptions.map((item) => ({
-    item,
-    result: subscriptionSummary(item, expenses, today),
-  }));
+  const records = snapshot.subscriptions.map((item) => {
+    const base = subscriptionSummary(item, expenses, today);
+    const confirmedDates = zeroConfirmations[item.id];
+    if (confirmedDates && confirmedDates.length > 0 && base.next) {
+      const latest = [...confirmedDates].sort().at(-1)!;
+      if (latest >= base.next) {
+        const next = nextRenewal(latest, item.cycle);
+        const days = Math.round(
+          (new Date(`${next}T00:00:00Z`).getTime() -
+            new Date(`${today}T00:00:00Z`).getTime()) /
+            86_400_000,
+        );
+        return { item, result: { ...base, next, days } };
+      }
+    }
+    return { item, result: base };
+  });
   const active = records
     .filter(({ item }) => item.status === 'active')
     .sort((a, b) => a.result.next.localeCompare(b.result.next));
@@ -409,7 +479,9 @@ function SubscriptionsSection({
                       accessibilityRole="button"
                       accessibilityState={{ disabled: payingId === item.id }}
                       disabled={payingId === item.id}
-                      onPress={() => markPaid(item, result.monthlyMinor)}
+                      onPress={() =>
+                        markPaid(item, result.monthlyMinor, result.next)
+                      }
                       style={({ pressed }) => [
                         plan.payPill,
                         {

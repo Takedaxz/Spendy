@@ -25,6 +25,7 @@ import {
   reportingMonth,
   sixMonthTrend,
 } from '../../../src/services/ledger-views';
+import { activityBadge } from '../../../src/ui/activity-badge';
 import {
   LedgerStatus,
   Notice,
@@ -84,11 +85,27 @@ type DailyBucket = {
   bySeries: Map<string, number>;
 };
 
-const stackPaletteLight = ['#C03C4D', '#3D598E', '#B45309', '#0F766E'];
-const stackPaletteDark = ['#F87171', '#60A5FA', '#FBBF24', '#2DD4BF'];
+const stackPaletteLight = ['#EF4444', '#3B5BDB', '#C26B22', '#6D3EB8'];
+const stackPaletteDark = ['#F87171', '#8CA3FF', '#F6AD6E', '#C4A0F8'];
 
-const fixedCategoryPattern =
-  /rent|mortgage|housing|insurance|tax|tuition|loan|installment|subscription|utilities|utility|ค่าเช่า|ประกัน|ผ่อน|ภาษี|ค่าเทอม/i;
+function stackColorForCategory(
+  name: string,
+  dark: boolean,
+  fallbackIndex: number,
+): string {
+  const palette = dark ? stackPaletteDark : stackPaletteLight;
+  if (/health|wellness|medical|gym|pharmacy/i.test(name)) {
+    return dark ? '#34D399' : '#10B981';
+  }
+  const badge = activityBadge('expense', name, name, dark);
+  if (badge.symbol === 'creditcard') {
+    return palette[fallbackIndex % palette.length] ?? '#64748B';
+  }
+  return badge.tint;
+}
+
+const coreCategoryPattern =
+  /food|dining|restaurant|coffee|cafe|grocery|groceries|convenience|snack|meal|drink|beverage|delivery|7-eleven|transport|bts|mrt|grab|taxi|train|bus|fuel|gas|parking|อาหาร|ข้าว|กาแฟ|ขนม|เดินทาง|รถ|น้ำมัน|ที่จอด/i;
 
 function DailySpendChart({
   month,
@@ -233,14 +250,6 @@ function DailySpendChart({
           })}
         </View>
       </View>
-
-      {coreOnly && excludedTotal > 0 && (
-        <Text style={[styles.caption, { color: color.muted }]}>
-          Excludes {formatSatang(excludedTotal)} fixed/one-off (
-          {excludedNames.slice(0, 2).join(', ')}
-          {excludedNames.length > 2 ? ` +${excludedNames.length - 2}` : ''})
-        </Text>
-      )}
 
       {series.length > 0 && max > 0 && (
         <View style={styles.legend}>
@@ -778,7 +787,7 @@ export default function InsightsScreen(): ReactElement {
       dailySeries.push({
         id: account.id,
         label: account.name,
-        color: palette[index] ?? color.spend,
+        color: stackColorForCategory(account.name, dark, index),
       });
     });
     const hasOther = rootExpenseCategories.length > palette.length;
@@ -790,8 +799,8 @@ export default function InsightsScreen(): ReactElement {
       });
     }
 
-    const coreRootCategories = rootExpenseCategories.filter(
-      ({ account }) => !fixedCategoryPattern.test(account.name),
+    const coreRootCategories = rootExpenseCategories.filter(({ account }) =>
+      coreCategoryPattern.test(account.name),
     );
     const coreTopCategories = coreRootCategories.slice(0, palette.length);
     const coreTopIds = new Set(
@@ -801,7 +810,7 @@ export default function InsightsScreen(): ReactElement {
       coreSeries.push({
         id: account.id,
         label: account.name,
-        color: palette[index] ?? color.spend,
+        color: stackColorForCategory(account.name, dark, index),
       });
     });
     const coreHasOther = coreRootCategories.length > palette.length;
@@ -849,10 +858,10 @@ export default function InsightsScreen(): ReactElement {
           }
 
           const rootAccount = accountMap.get(rootId) ?? account;
-          const isFixed =
-            fixedCategoryPattern.test(rootAccount.name) ||
-            fixedCategoryPattern.test(account.name);
-          if (isFixed) {
+          const isCore =
+            coreCategoryPattern.test(rootAccount.name) ||
+            coreCategoryPattern.test(account.name);
+          if (!isCore) {
             if (delta > 0) {
               excludedTotal += delta;
               excludedNameSet.add(rootAccount.name);

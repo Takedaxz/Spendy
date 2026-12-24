@@ -35,6 +35,17 @@ export function activityBadge(
   }
   const haystack = `${categoryText} ${title}`.toLowerCase();
   if (
+    /shopeefood|grabfood|foodpanda|lineman|delivery|food|dining|restaurant|coffee|cafe|grocery|groceries|convenience|7-eleven|snack|meal|drink|beverage|ข้าว|อาหาร|กาแฟ|ขนม/.test(
+      haystack,
+    )
+  ) {
+    return {
+      symbol: 'fork.knife',
+      bg: dark ? '#3B1D24' : '#FEECEC',
+      tint: dark ? '#F87171' : '#EF4444',
+    };
+  }
+  if (
     /bts|mrt|grab|taxi|train|transport|bus|fuel|gas|parking|รถ/.test(haystack)
   ) {
     return {
@@ -48,17 +59,6 @@ export function activityBadge(
       symbol: 'bag',
       bg: dark ? '#3A281A' : '#FDF0E4',
       tint: dark ? '#F6AD6E' : '#C26B22',
-    };
-  }
-  if (
-    /food|dining|restaurant|coffee|cafe|grocery|7-eleven|snack|meal|ข้าว|อาหาร/.test(
-      haystack,
-    )
-  ) {
-    return {
-      symbol: 'fork.knife',
-      bg: dark ? '#3B1D24' : '#FEECEC',
-      tint: dark ? '#F87171' : '#EF4444',
     };
   }
   if (

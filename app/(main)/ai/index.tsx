@@ -52,6 +52,7 @@ import {
 } from '../../../src/services/ai-chats';
 import { phaseZeroNative } from '../../../src/services/phase-zero/native';
 import type { TrackingSnapshot } from '../../../src/services/tracking';
+import { activityBadge } from '../../../src/ui/activity-badge';
 import { LedgerStatus, Panel, usePalette } from '../../../src/ui/spendy';
 import { useLedger } from '../../../src/ui/use-ledger';
 
@@ -399,6 +400,75 @@ function MarkdownAnswer({
   }
 
   return <View style={ai.mdBody}>{nodes}</View>;
+}
+
+function detailValue(
+  action: PendingToolAction,
+  ...labels: string[]
+): string | undefined {
+  for (const label of labels) {
+    const target = label.toLowerCase();
+    const match = action.details.find((d) => d.label.toLowerCase() === target);
+    if (match?.value) return match.value;
+  }
+  return undefined;
+}
+
+function parseActionBaht(raw?: string): number {
+  if (!raw) return 0;
+  const cleaned = raw.replace(/[฿$,\s\u2212]/g, '');
+  const num = Number(cleaned);
+  return Number.isFinite(num) && num > 0 ? num : 0;
+}
+
+function formatBahtSimple(value: number): string {
+  return `฿${value.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+function actionIconBadge(
+  action: PendingToolAction,
+  categoryText: string,
+  title: string,
+  dark: boolean,
+): { symbol: SFSymbol; bg: string; tint: string } {
+  switch (action.tool) {
+    case 'create_expense':
+      return activityBadge('expense', categoryText, title, dark);
+    case 'create_income':
+      return activityBadge('income', categoryText, title, dark);
+    case 'create_transfer':
+      return activityBadge('transfer', categoryText, title, dark);
+    case 'create_subscription':
+      return {
+        symbol: 'repeat',
+        bg: dark ? '#1A2444' : '#EDF1FD',
+        tint: dark ? '#8CA3FF' : '#3B5BDB',
+      };
+    case 'record_trade':
+    case 'update_quote':
+      return {
+        symbol: 'chart.line.uptrend.xyaxis',
+        bg: dark ? '#0F2E26' : '#E7F8F2',
+        tint: dark ? '#34D399' : '#10B981',
+      };
+    case 'create_account':
+      return {
+        symbol: 'building.columns',
+        bg: dark ? '#1A2444' : '#EDF1FD',
+        tint: dark ? '#8CA3FF' : '#3B5BDB',
+      };
+    case 'create_category':
+      return {
+        symbol: 'tag',
+        bg: dark ? '#2C2040' : '#F1E9FC',
+        tint: dark ? '#C4A0F8' : '#6D3EB8',
+      };
+    default:
+      return activityBadge('expense', categoryText, title, dark);
+  }
 }
 
 function SwipeableChatRow({
@@ -978,6 +1048,42 @@ export default function AIScreen(): ReactElement {
     }
   }
 
+  async function confirmAllActions(turnId: string): Promise<void> {
+    const turn = turns.find((item) => item.id === turnId);
+    if (!turn) return;
+    const pending = turn.actions.filter((a) => a.status === 'pending');
+    for (const target of pending) {
+      updateTurn(turnId, (t) => ({
+        ...t,
+        actions: t.actions.map((item) =>
+          item.id === target.id ? { ...item, status: 'saving' } : item,
+        ),
+      }));
+      try {
+        await target.execute();
+        updateTurn(turnId, (t) => ({
+          ...t,
+          actions: t.actions.map((item) =>
+            item.id === target.id ? { ...item, status: 'saved' } : item,
+          ),
+        }));
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : 'Could not save this action.';
+        updateTurn(turnId, (t) => ({
+          ...t,
+          actions: t.actions.map((item) =>
+            item.id === target.id
+              ? { ...item, status: 'failed', error: message }
+              : item,
+          ),
+        }));
+      }
+    }
+  }
+
   function cancelAction(turnId: string, actionId: string): void {
     updateTurn(turnId, (t) => ({
       ...t,
@@ -1356,125 +1462,401 @@ export default function AIScreen(): ReactElement {
                       </View>
                     ) : null}
 
-                    {turn.actions.map((action) => (
-                      <Panel key={action.id} style={ai.actionCard}>
-                        <View style={ai.actionHeader}>
-                          <Text style={[ai.actionTitle, { color: color.ink }]}>
-                            {action.title}
-                          </Text>
-                          <View
-                            style={[
-                              ai.actionBadge,
-                              {
-                                backgroundColor:
-                                  action.status === 'saved'
-                                    ? dark
-                                      ? '#1A332A'
-                                      : '#E8F6F0'
-                                    : action.status === 'failed'
-                                      ? dark
-                                        ? '#3B1E22'
-                                        : '#FDECEE'
-                                      : dark
-                                        ? '#2C2C2E'
-                                        : '#F2F2F7',
-                              },
-                            ]}
-                          >
-                            <Text
-                              style={[
-                                ai.actionBadgeText,
-                                {
-                                  color:
-                                    action.status === 'saved'
-                                      ? color.positive
-                                      : action.status === 'failed'
-                                        ? color.spend
-                                        : color.muted,
-                                },
-                              ]}
-                            >
-                              {action.status === 'pending'
-                                ? 'Confirm'
-                                : action.status === 'saving'
-                                  ? 'Saving…'
-                                  : action.status === 'saved'
-                                    ? 'Saved'
-                                    : action.status === 'cancelled'
-                                      ? 'Cancelled'
-                                      : 'Failed'}
-                            </Text>
-                          </View>
-                        </View>
-                        <View style={ai.actionDetails}>
-                          {action.details.map((row) => (
-                            <View key={row.label} style={ai.actionRow}>
-                              <Text
-                                style={[ai.caption, { color: color.muted }]}
-                              >
-                                {row.label}
-                              </Text>
-                              <Text
-                                style={[ai.actionValue, { color: color.ink }]}
-                              >
-                                {row.value}
-                              </Text>
-                            </View>
-                          ))}
-                        </View>
-                        {action.error ? (
-                          <Text style={[ai.caption, { color: color.spend }]}>
-                            {action.error}
-                          </Text>
-                        ) : null}
-                        {action.status === 'pending' && (
-                          <View style={ai.actionButtons}>
-                            <Pressable
-                              accessibilityRole="button"
-                              onPress={() =>
-                                void confirmAction(turn.id, action.id)
-                              }
-                              style={({ pressed }) => [
-                                ai.actionPill,
-                                {
-                                  backgroundColor: color.ink,
-                                  opacity: pressed ? 0.65 : 1,
-                                },
-                              ]}
-                            >
-                              <Text
-                                style={[
-                                  ai.actionPillText,
-                                  { color: color.panel },
+                    {turn.actions.length > 0 &&
+                      (() => {
+                        const pendingActions = turn.actions.filter(
+                          (a) => a.status === 'pending',
+                        );
+                        const batchTotal = pendingActions.reduce(
+                          (sum, a) =>
+                            sum + parseActionBaht(detailValue(a, 'Amount')),
+                          0,
+                        );
+                        const allExpense =
+                          pendingActions.length > 0 &&
+                          pendingActions.every(
+                            (a) => a.tool === 'create_expense',
+                          );
+                        return (
+                          <View style={ai.actionsBatch}>
+                            {pendingActions.length > 1 && (
+                              <View style={ai.batchHeader}>
+                                <View style={ai.batchTitleRow}>
+                                  <SymbolView
+                                    name="sparkles"
+                                    size={14}
+                                    weight="semibold"
+                                    tintColor={color.accent}
+                                  />
+                                  <Text
+                                    style={[
+                                      ai.batchTitle,
+                                      { color: color.ink },
+                                    ]}
+                                  >
+                                    Ready to save {pendingActions.length}{' '}
+                                    {allExpense ? 'expenses' : 'items'}
+                                  </Text>
+                                </View>
+                                {batchTotal > 0 && (
+                                  <View
+                                    style={[
+                                      ai.batchTotalPill,
+                                      {
+                                        backgroundColor: dark
+                                          ? '#1E293B'
+                                          : '#E2E8F0',
+                                      },
+                                    ]}
+                                  >
+                                    <Text
+                                      style={[
+                                        ai.batchTotalText,
+                                        { color: color.ink },
+                                      ]}
+                                    >
+                                      Total {formatBahtSimple(batchTotal)}
+                                    </Text>
+                                  </View>
+                                )}
+                              </View>
+                            )}
+
+                            {turn.actions.map((action) => {
+                              const merchant = detailValue(
+                                action,
+                                'Merchant',
+                                'Name',
+                                'Symbol',
+                              );
+                              const category =
+                                detailValue(action, 'Category', 'Kind') ?? '';
+                              const amount = detailValue(action, 'Amount');
+                              const account = detailValue(action, 'Account');
+                              const date = detailValue(action, 'Date');
+                              const note = detailValue(action, 'Note');
+                              const displayTitle = merchant || action.title;
+                              const displaySubtitle =
+                                category || (merchant ? action.title : '');
+                              const badge = actionIconBadge(
+                                action,
+                                category,
+                                displayTitle,
+                                dark,
+                              );
+                              const usedLabels = new Set([
+                                'merchant',
+                                'name',
+                                'symbol',
+                                'category',
+                                'kind',
+                                'amount',
+                                'account',
+                                'date',
+                                'note',
+                              ]);
+                              const extraDetails = action.details.filter(
+                                (d) =>
+                                  !usedLabels.has(d.label.toLowerCase()) &&
+                                  d.value,
+                              );
+                              return (
+                                <Panel key={action.id} style={ai.actionCard}>
+                                  <View style={ai.actionTop}>
+                                    <View
+                                      accessibilityElementsHidden
+                                      importantForAccessibility="no-hide-descendants"
+                                      style={[
+                                        ai.actionIcon,
+                                        { backgroundColor: badge.bg },
+                                      ]}
+                                    >
+                                      <SymbolView
+                                        name={badge.symbol}
+                                        size={17}
+                                        weight="medium"
+                                        tintColor={badge.tint}
+                                      />
+                                    </View>
+                                    <View style={ai.actionTitleCol}>
+                                      <Text
+                                        numberOfLines={1}
+                                        style={[
+                                          ai.actionTitle,
+                                          { color: color.ink },
+                                        ]}
+                                      >
+                                        {displayTitle}
+                                      </Text>
+                                      {displaySubtitle ? (
+                                        <Text
+                                          numberOfLines={1}
+                                          style={[
+                                            ai.caption,
+                                            { color: color.muted },
+                                          ]}
+                                        >
+                                          {displaySubtitle}
+                                        </Text>
+                                      ) : null}
+                                    </View>
+                                    <View style={ai.actionRight}>
+                                      {amount ? (
+                                        <Text
+                                          style={[
+                                            ai.actionAmount,
+                                            { color: color.ink },
+                                          ]}
+                                        >
+                                          {amount}
+                                        </Text>
+                                      ) : null}
+                                      {action.status !== 'pending' && (
+                                        <View
+                                          style={[
+                                            ai.actionBadge,
+                                            {
+                                              backgroundColor:
+                                                action.status === 'saved'
+                                                  ? dark
+                                                    ? '#0F2E26'
+                                                    : '#E7F8F2'
+                                                  : action.status === 'failed'
+                                                    ? dark
+                                                      ? '#3B1D24'
+                                                      : '#FEECEC'
+                                                    : dark
+                                                      ? '#1E293B'
+                                                      : '#F1F5F9',
+                                            },
+                                          ]}
+                                        >
+                                          <Text
+                                            style={[
+                                              ai.actionBadgeText,
+                                              {
+                                                color:
+                                                  action.status === 'saved'
+                                                    ? color.positive
+                                                    : action.status === 'failed'
+                                                      ? color.spend
+                                                      : color.muted,
+                                              },
+                                            ]}
+                                          >
+                                            {action.status === 'saving'
+                                              ? 'Saving…'
+                                              : action.status === 'saved'
+                                                ? 'Saved'
+                                                : action.status === 'cancelled'
+                                                  ? 'Cancelled'
+                                                  : 'Failed'}
+                                          </Text>
+                                        </View>
+                                      )}
+                                    </View>
+                                  </View>
+
+                                  {(account ||
+                                    date ||
+                                    extraDetails.length > 0) && (
+                                    <View style={ai.metaChips}>
+                                      {account ? (
+                                        <View
+                                          style={[
+                                            ai.metaChip,
+                                            {
+                                              borderColor: color.line,
+                                              backgroundColor: color.canvas,
+                                            },
+                                          ]}
+                                        >
+                                          <View
+                                            style={[
+                                              ai.metaDot,
+                                              {
+                                                backgroundColor: color.positive,
+                                              },
+                                            ]}
+                                          />
+                                          <Text
+                                            style={[
+                                              ai.metaChipText,
+                                              { color: color.ink },
+                                            ]}
+                                          >
+                                            {account}
+                                          </Text>
+                                        </View>
+                                      ) : null}
+                                      {date ? (
+                                        <View
+                                          style={[
+                                            ai.metaChip,
+                                            {
+                                              borderColor: color.line,
+                                              backgroundColor: color.canvas,
+                                            },
+                                          ]}
+                                        >
+                                          <SymbolView
+                                            name="calendar"
+                                            size={11}
+                                            weight="medium"
+                                            tintColor={color.muted}
+                                          />
+                                          <Text
+                                            style={[
+                                              ai.metaChipText,
+                                              { color: color.ink },
+                                            ]}
+                                          >
+                                            {date}
+                                          </Text>
+                                        </View>
+                                      ) : null}
+                                      {extraDetails.map((d) => (
+                                        <View
+                                          key={d.label}
+                                          style={[
+                                            ai.metaChip,
+                                            {
+                                              borderColor: color.line,
+                                              backgroundColor: color.canvas,
+                                            },
+                                          ]}
+                                        >
+                                          <Text
+                                            style={[
+                                              ai.metaChipText,
+                                              { color: color.muted },
+                                            ]}
+                                          >
+                                            {d.label}:{' '}
+                                            <Text style={{ color: color.ink }}>
+                                              {d.value}
+                                            </Text>
+                                          </Text>
+                                        </View>
+                                      ))}
+                                    </View>
+                                  )}
+
+                                  {note ? (
+                                    <View style={ai.actionNoteRow}>
+                                      <SymbolView
+                                        name="doc.text"
+                                        size={12}
+                                        weight="medium"
+                                        tintColor={color.muted}
+                                      />
+                                      <Text
+                                        numberOfLines={2}
+                                        style={[
+                                          ai.actionNoteText,
+                                          { color: color.muted },
+                                        ]}
+                                      >
+                                        {note}
+                                      </Text>
+                                    </View>
+                                  ) : null}
+
+                                  {action.error ? (
+                                    <Text
+                                      style={[
+                                        ai.caption,
+                                        { color: color.spend },
+                                      ]}
+                                    >
+                                      {action.error}
+                                    </Text>
+                                  ) : null}
+
+                                  {action.status === 'pending' && (
+                                    <View style={ai.actionButtons}>
+                                      <Pressable
+                                        accessibilityRole="button"
+                                        onPress={() =>
+                                          void confirmAction(turn.id, action.id)
+                                        }
+                                        style={({ pressed }) => [
+                                          ai.actionPill,
+                                          {
+                                            backgroundColor: color.ink,
+                                            opacity: pressed ? 0.65 : 1,
+                                          },
+                                        ]}
+                                      >
+                                        <Text
+                                          style={[
+                                            ai.actionPillText,
+                                            { color: color.panel },
+                                          ]}
+                                        >
+                                          Save
+                                        </Text>
+                                      </Pressable>
+                                      <Pressable
+                                        accessibilityRole="button"
+                                        onPress={() =>
+                                          cancelAction(turn.id, action.id)
+                                        }
+                                        style={({ pressed }) => [
+                                          ai.actionPill,
+                                          {
+                                            backgroundColor: color.canvas,
+                                            borderWidth:
+                                              StyleSheet.hairlineWidth,
+                                            borderColor: color.line,
+                                            opacity: pressed ? 0.65 : 1,
+                                          },
+                                        ]}
+                                      >
+                                        <Text
+                                          style={[
+                                            ai.actionPillText,
+                                            { color: color.muted },
+                                          ]}
+                                        >
+                                          Cancel
+                                        </Text>
+                                      </Pressable>
+                                    </View>
+                                  )}
+                                </Panel>
+                              );
+                            })}
+
+                            {pendingActions.length > 1 && (
+                              <Pressable
+                                accessibilityRole="button"
+                                onPress={() => void confirmAllActions(turn.id)}
+                                style={({ pressed }) => [
+                                  ai.saveAllBtn,
+                                  {
+                                    backgroundColor: color.action,
+                                    opacity: pressed ? 0.72 : 1,
+                                  },
                                 ]}
                               >
-                                Confirm & Save
-                              </Text>
-                            </Pressable>
-                            <Pressable
-                              accessibilityRole="button"
-                              onPress={() => cancelAction(turn.id, action.id)}
-                              style={({ pressed }) => [
-                                ai.actionPill,
-                                {
-                                  backgroundColor: dark ? '#2C2C2E' : '#F2F2F7',
-                                  opacity: pressed ? 0.65 : 1,
-                                },
-                              ]}
-                            >
-                              <Text
-                                style={[
-                                  ai.actionPillText,
-                                  { color: color.muted },
-                                ]}
-                              >
-                                Cancel
-                              </Text>
-                            </Pressable>
+                                <Text style={ai.saveAllText}>
+                                  Confirm & Save All
+                                  {batchTotal > 0
+                                    ? ` (${formatBahtSimple(batchTotal)})`
+                                    : ''}
+                                </Text>
+                                <SymbolView
+                                  name="chevron.right"
+                                  size={13}
+                                  weight="semibold"
+                                  tintColor="#FFFFFF"
+                                />
+                              </Pressable>
+                            )}
                           </View>
-                        )}
-                      </Panel>
-                    ))}
+                        );
+                      })()}
                   </View>
                 );
               })}
@@ -1993,32 +2375,84 @@ const ai = StyleSheet.create({
     fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
     fontSize: 11,
   },
-  actionCard: { borderRadius: 22, padding: 15, gap: 10 },
-  actionHeader: {
+  actionsBatch: { gap: 10 },
+  batchHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
+    paddingHorizontal: 2,
   },
-  actionTitle: { fontSize: 15, fontWeight: '600' },
-  actionBadge: { borderRadius: 10, paddingHorizontal: 9, paddingVertical: 3 },
-  actionBadgeText: { fontSize: 12, fontWeight: '600' },
-  actionDetails: { gap: 5 },
-  actionRow: {
+  batchTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  batchTitle: { fontSize: 14.5, fontWeight: '700' },
+  batchTotalPill: {
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  batchTotalText: {
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    fontSize: 12,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  actionCard: { borderRadius: 20, padding: 15, gap: 11 },
+  actionTop: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
+    gap: 11,
   },
-  actionValue: { fontSize: 13, fontWeight: '500', flexShrink: 1 },
+  actionIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  actionTitleCol: { flex: 1, minWidth: 0, gap: 2 },
+  actionTitle: { fontSize: 15, fontWeight: '700' },
+  actionRight: { alignItems: 'flex-end', gap: 4, flexShrink: 0 },
+  actionAmount: {
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    fontSize: 15,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  actionBadge: { borderRadius: 10, paddingHorizontal: 8, paddingVertical: 3 },
+  actionBadgeText: { fontSize: 11.5, fontWeight: '600' },
+  metaChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  metaChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+  },
+  metaDot: { width: 6, height: 6, borderRadius: 3 },
+  metaChipText: { fontSize: 12, fontWeight: '500' },
+  actionNoteRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  actionNoteText: { flex: 1, fontSize: 12.5, lineHeight: 17 },
   actionButtons: { flexDirection: 'row', gap: 8, paddingTop: 2 },
   actionPill: {
     flex: 1,
     minHeight: 40,
-    borderRadius: 20,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  saveAllBtn: {
+    minHeight: 48,
+    borderRadius: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginTop: 2,
+  },
+  saveAllText: { color: '#FFFFFF', fontSize: 15, fontWeight: '600' },
   actionPillText: { fontSize: 13, fontWeight: '600' },
   answerText: { fontSize: 15.5, lineHeight: 24 },
   status: { fontSize: 13, paddingHorizontal: 4 },
